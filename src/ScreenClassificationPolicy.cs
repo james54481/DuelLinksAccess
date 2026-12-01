@@ -28,7 +28,7 @@ namespace DuelLinksAccess
 
             // The editor's modal menu contains "Deck" but must take keyboard
             // ownership from the underlying DeckEdit handler.
-            if (name == "DeckMenu" && fromDialogManager) return GameScreen.Dialog;
+            if ((name == "DeckMenu" || name == "AutoDeckDialog") && fromDialogManager) return GameScreen.Dialog;
 
             GameScreen screen = ClassifyName(name);
             if (screen == GameScreen.Other && fromDialogManager)

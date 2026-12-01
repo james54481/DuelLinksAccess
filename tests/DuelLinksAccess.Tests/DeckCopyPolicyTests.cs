@@ -3,6 +3,19 @@ namespace DuelLinksAccess.Tests;
 public class DeckCopyPolicyTests
 {
     [Theory]
+    [InlineData("destination", true, true)]
+    [InlineData("other-slot", true, false)]
+    [InlineData(null, true, false)]
+    [InlineData("destination", false, false)]
+    public void DestinationPreviewMustMatchTheKnownSelectedSlot(string preview, bool known, bool expected)
+    {
+        var state = new DeckCopyState();
+        state.Source("structure", "來源架構牌組");
+        state.Destination("destination", "武藤遊戲第2欄", slotKnown: known);
+        Assert.Equal(expected, DeckCopyPolicy.CanConfirmPreview(state, "structure", "destination", preview));
+        Assert.False(DeckCopyPolicy.CanConfirmPreview(state, "different-source", "destination", preview));
+    }
+    [Theory]
     [InlineData(true, "CopySrc", DeckCopyStage.SourceSelection)]
     [InlineData(true, "CopyDest", DeckCopyStage.DestinationSelection)]
     [InlineData(false, "DeckCopySrc", DeckCopyStage.SourcePreview)]

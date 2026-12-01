@@ -3,6 +3,9 @@
     public enum DeckCopyStage { None, SourceSelection, SourcePreview, DestinationSelection, DestinationPreview }
     public static class DeckCopyPolicy
     {
+        public static bool CanConfirmPreview(DeckCopyState state, string source, string destination, string preview)
+            => state != null && !string.IsNullOrWhiteSpace(preview) && preview == destination
+                && state.Matches(source, destination);
         public static DeckCopyStage Stage(bool selection, string mode) => (selection, mode) switch
         {
             (true, "CopySrc") or (true, "CopySrcOnly") => DeckCopyStage.SourceSelection,

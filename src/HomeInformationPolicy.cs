@@ -9,6 +9,8 @@ namespace DuelLinksAccess
             => (requested || closing) && atHome && !dialogOpen;
         public static string BannerKey(string path)
         {
+            if (path == "file://Event/Ev0202/Images/#/GUI_T_Banner")
+                return "home_information_lukeman_event";
             // Event images reuse GUI_T_Banner2; identify this one by its full
             // event path, never by that shared filename alone.
             if (path != null && path.EndsWith("/Event/Ev0196/Images/#/GUI_T_Banner2", System.StringComparison.Ordinal))

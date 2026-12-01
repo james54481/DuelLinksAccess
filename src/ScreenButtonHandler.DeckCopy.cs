@@ -83,8 +83,11 @@ namespace DuelLinksAccess
             AddCopyPreviewCards(root, detail, detail.deckInfo?.extraDeck, "deck_zone_extra_name", insert);
             string expectedSource = DeckCopySpeech.Key(source) ?? DeckCopySpeech.State.SourceKey;
             string expectedDestination = DeckCopySpeech.Key(destination) ?? DeckCopySpeech.State.DestinationKey;
-            bool destinationEvidence = destination != null || (parent != null
-                && DeckCopySpeech.State.DestinationSelectionRoot == parent.gameObject.GetInstanceID());
+            // The destination preview owns its DeckInfo even when copyFromVC is
+            // not the selection controller. Match it against the captured slot;
+            // never authorize from the remembered labels alone.
+            string previewDestination = stage == DeckCopyStage.DestinationPreview
+                ? DeckCopySpeech.Key(detail.deckInfo) : null;
             foreach (var buttonItem in _items)
             {
                 if (buttonItem.Go == null || !buttonItem.Go.name.StartsWith("FooterButton", StringComparison.Ordinal)) continue;
@@ -94,13 +97,16 @@ namespace DuelLinksAccess
                     : Loc.Get("deck_copy_confirm_action", DeckCopySpeech.Pair());
                 buttonItem.NativeAction = () => {
                     if (_screenRoot != root || GetActiveScreenRoot() != root || !button.gameObject.activeInHierarchy || !button.interactable) return;
-                    if (stage == DeckCopyStage.DestinationPreview && (!destinationEvidence || !DeckCopySpeech.State.Matches(
-                        expectedSource, expectedDestination)))
-                    { ScreenReader.Say(Loc.Get("deck_copy_context_unknown")); return; }
+                    if (stage == DeckCopyStage.DestinationPreview && !DeckCopyPolicy.CanConfirmPreview(
+                        DeckCopySpeech.State, expectedSource, expectedDestination, DeckCopySpeech.Key(detail.deckInfo)))
+                    {
+                        DebugLogger.Log(LogCategory.Handler, "DeckCopy", $"Blocked confirmation: source={expectedSource} destination={expectedDestination} preview={DeckCopySpeech.Key(detail.deckInfo)} slotKnown={DeckCopySpeech.State.DestinationSlotKnown}");
+                        ScreenReader.Say(Loc.Get("deck_copy_context_unknown")); return;
+                    }
                     button.onClick.Invoke();
                 };
             }
-            DebugLogger.Log(LogCategory.Handler, "DeckCopy", $"stage={stage} {context}");
+            DebugLogger.Log(LogCategory.Handler, "DeckCopy", $"stage={stage} source={expectedSource} destination={expectedDestination} preview={previewDestination} slotKnown={DeckCopySpeech.State.DestinationSlotKnown} {context}");
         }
 
         private int AddCopyPreviewCards(GameObject root, DeckDetailViewController vc,

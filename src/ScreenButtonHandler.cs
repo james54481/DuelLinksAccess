@@ -533,6 +533,8 @@ namespace DuelLinksAccess
                 AddFriendControls(_screenRoot);
                 AddKcProgress(_screenRoot);
                 AddGuideBingoItems(_screenRoot);
+                AddKcReportAccessibility(_screenRoot);
+                AddDuelTrialsAccessibility(_screenRoot);
                 bool playerProfile = AddPlayerProfileStatistics(_screenRoot);
                 _items.RemoveAll(i => HomeBannerAccessibility.Redundant(_screenRoot, i.Go));
                 // The series icon and ChangeButton open the same native menu.
@@ -660,6 +662,18 @@ namespace DuelLinksAccess
                         return;
                     }
                 }
+                if (_duelTrialsFocus != null && IsDuelTrialsPage(_screenRoot))
+                {
+                    int trialIndex = _items.FindIndex(i => i.Go == _duelTrialsFocus);
+                    _duelTrialsFocus = null;
+                    if (trialIndex >= 0) { _focusIndex = trialIndex; AnnounceCurrentItem(); return; }
+                }
+                if (_kcReportFocus != null && KcReportBoard(_screenRoot) != null)
+                {
+                    int reportIndex = _items.FindIndex(i => i.Go == _kcReportFocus);
+                    _kcReportFocus = null;
+                    if (reportIndex >= 0) { _focusIndex = reportIndex; AnnounceCurrentItem(); return; }
+                }
                 if (_noticeTabFocus != null)
                 {
                     int tabIndex = _items.FindIndex(item => item.Label == _noticeTabFocus
@@ -687,7 +701,7 @@ namespace DuelLinksAccess
                     // Htjson pages often have explanatory text alongside buttons
                     // (e.g. Duel Trials quiz descriptions, hint text). Capture it
                     // so T can re-read it, and announce on entry.
-                    if (!playerProfile && !IsTreasureEvent(_screenRoot) && !GiftBoxAccessibility.IsPage(_screenRoot) && (_screenRoot.name == "HtjsonPage" || _screenRoot.name == "TutorialArrowPart"))
+                    if (!playerProfile && !IsDuelTrialsPage(_screenRoot) && KcReportBoard(_screenRoot) == null && !IsTreasureEvent(_screenRoot) && !GiftBoxAccessibility.IsPage(_screenRoot) && (_screenRoot.name == "HtjsonPage" || _screenRoot.name == "TutorialArrowPart"))
                     {
                         string pageText = ReadScreenText(_screenRoot);
                         if (!string.IsNullOrEmpty(pageText))
@@ -2979,6 +2993,7 @@ namespace DuelLinksAccess
         {
             if (HandleCapsuleInput()) return;
             PollGiftBox();
+            PollKcReport();
             if (HandleEventGachaAnimation()) return;
             if (GateRewardBrowser.Handle(_screenRoot)) return;
             if (ScenarioControlPolicy.IsScenario(_screenRoot?.name)

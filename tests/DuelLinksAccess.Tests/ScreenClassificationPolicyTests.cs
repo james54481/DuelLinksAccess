@@ -6,6 +6,8 @@ public sealed class ScreenClassificationPolicyTests
 {
     [Theory]
     [InlineData("DeckMenu", true, GameScreen.Dialog)]
+    [InlineData("AutoDeckDialog", true, GameScreen.Dialog)]
+    [InlineData("AutoDeckDialog", false, GameScreen.Deck)]
     [InlineData("DeckMenu", false, GameScreen.Deck)]
     [InlineData("DeckEdit_PC", false, GameScreen.Deck)]
     [InlineData("DeckRecipe", false, GameScreen.Deck)]

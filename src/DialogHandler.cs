@@ -84,6 +84,7 @@ namespace DuelLinksAccess
         // Tab-aware rescan: after clicking a tab button, force rescan
         // even though VC instanceId doesn't change
         private float _tabRescanDelay = -1f;
+        private GameObject _autoDeckFocusTarget;
 
         #endregion
 
@@ -199,6 +200,8 @@ namespace DuelLinksAccess
             }
 
             PollEventDetailTabs();
+            PollAutoDeckConditions();
+            PollAutoDeckSeed();
 
             // Tab-aware rescan: after clicking a tab button, rescan content
             // even though the VC instanceId hasn't changed
@@ -317,7 +320,7 @@ namespace DuelLinksAccess
                 string dialogText = dialogRoot.GetComponent<Il2CppYgomGame.Deck.DrawTestViewController>() != null
                     ? Loc.Get("deck_trial_help") : ReadDialogText(dialogRoot);
                 dialogText = DeckCopySpeech.Confirmation(GetTopVcRoot("content"), dialogText);
-                if (!reportFilterSelection && !reportIconSelection && !HasEventDetailTabs(dialogRoot) && !IsEventGachaRewardList(dialogRoot) && !IsEventGachaReceipt(dialogRoot) && FindSettings(dialogRoot) == null && !string.IsNullOrEmpty(dialogText) && dialogText != _lastDialogText)
+                if (!reportFilterSelection && !reportIconSelection && dialogRoot.name != "AutoDeckDialog" && !IsGameHelpPage(dialogRoot) && !HasEventDetailTabs(dialogRoot) && !IsEventGachaRewardList(dialogRoot) && !IsEventGachaReceipt(dialogRoot) && FindSettings(dialogRoot) == null && !string.IsNullOrEmpty(dialogText) && dialogText != _lastDialogText)
                 {
                     AnnounceDialogText(dialogText);
                 }
@@ -350,6 +353,8 @@ namespace DuelLinksAccess
                 // their current selected state and the deck-size/advanced
                 // controls from the VC's own live data
                 ApplyAutoDeckLabels(dialogRoot);
+                ApplyAutoDeckSizePicker(dialogRoot);
+                ApplyAutoDeckSeed(dialogRoot);
                 ApplyDeckFilterLabels(dialogRoot);
                 ApplyCardSearchInput(dialogRoot);
                 ApplyNativeDeckMenu(dialogRoot);
@@ -409,6 +414,7 @@ namespace DuelLinksAccess
                 AddSkillCostRows(dialogRoot);
                 TidyGateSwitchItems(dialogRoot);
                 TidyGateRewardRateItems(dialogRoot);
+                ApplyGameHelp(dialogRoot);
                 // Scrollbars and their handles are not separate keyboard
                 // destinations. Keep the native scroll view and real sliders.
                 _items.RemoveAll(item => item.Go != null
@@ -428,6 +434,25 @@ namespace DuelLinksAccess
                 MelonLogger.Msg($"[Dialog] Found {_items.Count} interactive items");
 
                 _dialogRoot = dialogRoot;
+                if (_autoSeedFocus != null && dialogRoot.GetComponent<Il2CppYgomGame.Deck.SelCardDialogViewController>() != null)
+                {
+                    int seedFocus = _items.FindIndex(i => i.SettingsTarget == _autoSeedFocus);
+                    _autoSeedFocus = null;
+                    if (seedFocus >= 0) { _focusIndex = seedFocus; _textMode = false; _lastDialogText = dialogText; AnnounceCurrentItem(); return; }
+                }
+                if (_autoDeckFocusTarget != null && dialogRoot.GetComponent<Il2CppYgomGame.Deck.AutoDeckDialogViewController>() != null)
+                {
+                    int autoFocus = _items.FindIndex(i => i.SettingsTarget == _autoDeckFocusTarget || i.Go == _autoDeckFocusTarget
+                        || (i.SettingsTarget != null && IsSameOrRelated(i.SettingsTarget.transform, _autoDeckFocusTarget.transform)));
+                    _autoDeckFocusTarget = null;
+                    if (autoFocus >= 0) { _focusIndex = autoFocus; _textMode = false; _lastDialogText = dialogText; AnnounceCurrentItem(); return; }
+                }
+                if (_helpFocusTarget != null && IsGameHelpPage(dialogRoot))
+                {
+                    int helpFocus = _items.FindIndex(i => i.SettingsTarget == _helpFocusTarget || i.Go == _helpFocusTarget);
+                    _helpFocusTarget = null;
+                    if (helpFocus >= 0) { _focusIndex = helpFocus; _textMode = false; _lastDialogText = dialogText; AnnounceCurrentItem(); return; }
+                }
                 if (reportFilterSelection && _items.Count > 0)
                 {
                     int focus = _items.FindIndex(it => it.Go == _deckFilterFocusGo);
@@ -1822,6 +1847,29 @@ namespace DuelLinksAccess
                         item.Label = Loc.Get(
                             vc.accOpened ? "deck_auto_expanded" : "deck_auto_collapsed",
                             title);
+                        string accordionTitle = title;
+                        var target = vc.accElement?.GetTargetButton()?.gameObject ?? item.Go;
+                        item.Go = dialogRoot;
+                        item.SettingsTarget = target;
+                        item.LiveLabel = () => Loc.Get(vc.accOpened ? "deck_auto_expanded" : "deck_auto_collapsed", accordionTitle);
+                        item.NativeAction = () => {
+                            if (GetTopVcRoot("dialog") != dialogRoot || !LabelExtractor.IsAlive(target)
+                                || !target.activeInHierarchy) return;
+                            // The native button updates both the condition flag
+                            // and the accordion layout. AccClicked alone only
+                            // runs part of that click chain.
+                            var events = UnityEngine.EventSystems.EventSystem.current;
+                            if (events == null) return;
+                            var data = new UnityEngine.EventSystems.PointerEventData(events);
+                            UnityEngine.EventSystems.ExecuteEvents.Execute(target, data,
+                                UnityEngine.EventSystems.ExecuteEvents.pointerDownHandler);
+                            UnityEngine.EventSystems.ExecuteEvents.Execute(target, data,
+                                UnityEngine.EventSystems.ExecuteEvents.pointerUpHandler);
+                            UnityEngine.EventSystems.ExecuteEvents.Execute(target, data,
+                                UnityEngine.EventSystems.ExecuteEvents.pointerClickHandler);
+                            _autoDeckFocusTarget = target;
+                            _tabRescanDelay = 0.7f;
+                        };
                     }
                 }
                 catch { }
@@ -1831,13 +1879,20 @@ namespace DuelLinksAccess
                 {
                     var deckNumTf = vc.deckNumText?.transform;
                     var item = deckNumTf == null ? null : _items.Find(it =>
-                        it.Go != null && IsSameOrRelated(it.Go.transform, deckNumTf));
+                        it.Go != null && it.Go != dialogRoot && IsSameOrRelated(it.Go.transform, deckNumTf));
                     if (item != null)
                     {
                         string current = vc.deckNumText?.text;
                         item.Label = Loc.Get("deck_auto_size",
                             string.IsNullOrWhiteSpace(current) ? "?" : current.Trim(),
                             vc.deckNumMin, vc.deckNumMax);
+                        item.LiveLabel = () => Loc.Get("deck_auto_size", vc.curDeckNum, vc.deckNumMin, vc.deckNumMax);
+                        var target = item.Go;
+                        item.Go = dialogRoot;
+                        item.SettingsTarget = target;
+                        item.NativeAction = () => {
+                            if (GetTopVcRoot("dialog") == dialogRoot) vc.DeckNumClicked();
+                        };
                     }
                 }
                 catch { }
@@ -1846,6 +1901,14 @@ namespace DuelLinksAccess
                     $"AutoDeck dialog: allOrRest={vc.allOrRest} noCard={vc.noCard} " +
                     $"skill={vc.skillChecked} deckNum={vc.curDeckNum} " +
                     $"accOpened={vc.accOpened}");
+                _items.Insert(0, new DialogItem { Go = dialogRoot, Type = ItemType.Information, Label = Loc.Get("deck_auto_navigation_help") });
+                if (!vc.accOpened) _items.RemoveAll(item => {
+                    var target = item.SettingsTarget ?? item.Go;
+                    if (target == null || target == dialogRoot) return false;
+                    return (vc.noCardButton != null && target.transform.IsChildOf(vc.noCardButton.transform))
+                        || (vc.skillButton != null && target.transform.IsChildOf(vc.skillButton.transform))
+                        || (vc.deckNumText != null && IsSameOrRelated(target.transform, vc.deckNumText.transform));
+                });
             }
             catch (Exception ex)
             {
@@ -1885,6 +1948,13 @@ namespace DuelLinksAccess
                 }
 
                 item.Label = label;
+                string toggleText = baseText;
+                item.LiveLabel = () => {
+                    string live = Loc.Get(toggle.isOn ? "deck_auto_selected" : "deck_auto_not_selected", toggleText);
+                    string reason = LabelExtractor.StripRichText(invalidAlert?.text ?? "").Trim();
+                    return !selectable && !string.IsNullOrWhiteSpace(reason) ? Loc.Get("deck_auto_unavailable", live, reason) : live;
+                };
+                item.DeferredActivationLabel = true;
             }
             catch (Exception ex)
             {

@@ -5,6 +5,22 @@ namespace DuelLinksAccess.Tests;
 public sealed class AttackFallbackPolicyTests
 {
     [Theory]
+    [InlineData(true, false, 0, 0, 1, true)]
+    [InlineData(true, false, 1, 1, 3, true)]
+    [InlineData(false, true, 0, 0, 5, true)]
+    [InlineData(false, true, 1, 1, 6, true)]
+    [InlineData(false, true, 0, 1, 5, false)]
+    [InlineData(false, true, 1, 0, 6, false)]
+    [InlineData(false, true, -1, 0, 5, false)]
+    [InlineData(false, true, -1, -1, 5, false)]
+    [InlineData(false, true, 0, 0, 14, false)]
+    [InlineData(false, true, 0, 0, 2, false)]
+    [InlineData(true, false, 0, 0, 5, false)]
+    [InlineData(false, false, 0, 0, 2, false)]
+    public void NativeRetryIncludesBothLocalExtraMonsterSlotsButRejectsOtherOwnersAndZones(
+        bool main, bool extra, int owner, int local, int locate, bool expected)
+        => Assert.Equal(expected, AttackFallbackPolicy.CanRetryMonsterZone(main, extra, owner, local, locate));
+    [Theory]
     [InlineData(true, 42, 42, false)]
     [InlineData(true, -42, -42, false)]
     [InlineData(true, 42, 99, true)]

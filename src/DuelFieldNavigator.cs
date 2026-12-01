@@ -3953,10 +3953,15 @@ namespace DuelLinksAccess
             }
 
             int slotIndex = _zoneSlots[_navIndex];
-            int player = GetZonePlayer(_currentZone);
             int locate = _zoneLocates[_navIndex];
             var requestedZone = _currentZone;
             int requestedIndex = _navIndex;
+            int player = requestedZone == Zone.ExtraMonster ? GetEMZOwner(locate) : GetZonePlayer(requestedZone);
+            bool CanRetrySelectedMonster() => _currentZone == requestedZone && _navIndex == requestedIndex
+                && AttackFallbackPolicy.CanRetryMonsterZone(requestedZone == Zone.MyMonster,
+                    requestedZone == Zone.ExtraMonster,
+                    requestedZone == Zone.ExtraMonster ? GetEMZOwner(locate) : player,
+                    DuelState.MyPlayerNum(), locate);
             var requestedCard = DuelState.GetFieldCard(player, locate, slotIndex);
 
             // Extra Deck: OnTapLocator(player, 14, slot) doesn't produce a
@@ -4008,7 +4013,9 @@ namespace DuelLinksAccess
             // the native popup in hollow-engine duels. Replay an ordinary
             // same-card press/release, without inventing commands or changing
             // the worker's selection flags. Revalidate after yielding.
-            if (_currentZone == Zone.MyMonster && DuelState.IsEngineHollow)
+            // james54481, 2026-11-30: EMZ uses the same native menu, but
+            // ownership is per slot. Retry only the still-selected local card.
+            if (CanRetrySelectedMonster() && DuelState.IsEngineHollow)
             {
                 var before = DuelState.GetFieldCard(player, locate, slotIndex);
                 var worker = client.worker2d;
@@ -4026,7 +4033,7 @@ namespace DuelLinksAccess
                     open = worker.curInputType == Il2CppYgomGame.Duel.Engine.MenuActType.MainPhase
                         || worker.curInputType == Il2CppYgomGame.Duel.Engine.MenuActType.BattlePhase;
                     if (after.HasValue && AttackFallbackPolicy.CanRetryFieldTap(
-                        _currentZone == Zone.MyMonster && player == DuelState.MyPlayerNum(), open,
+                        CanRetrySelectedMonster() && player == DuelState.MyPlayerNum(), open,
                         before.Value.CardDbId, after.Value.CardDbId,
                         before.Value.UniqueId, after.Value.UniqueId))
                     {
@@ -4046,14 +4053,13 @@ namespace DuelLinksAccess
             // james54481, 2026-10-24: the successful trace used a real pointer
             // raycast before CardCommand.Open. Retry once at the selected card,
             // only if identity, visibility, foreground and raycast all agree.
-            if (requestedZone == Zone.MyMonster && _currentZone == requestedZone
-                && _navIndex == requestedIndex && DuelState.IsEngineHollow)
+            if (CanRetrySelectedMonster() && DuelState.IsEngineHollow)
             {
                 // Like the hand UI, native field input can require one tap to
                 // select and a second to open. Revalidate before each tap.
                 for (int tap = 0; requestedCard.HasValue && tap < 2; tap++)
                 {
-                    if (_currentZone != requestedZone || _navIndex != requestedIndex
+                    if (!CanRetrySelectedMonster()
                         || !DuelState.TryClickFieldCard(player, locate, slotIndex, requestedCard.Value)) break;
                     yield return ReadPopupAndPresentCommands(false, player, locate, slotIndex, requestedCard.Value.UniqueId);
                     if (!_popupReadFailed) yield break;

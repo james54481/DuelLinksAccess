@@ -8,9 +8,10 @@ namespace DuelLinksAccess
         private bool _operationMenuOpen;
         private int _operationMenuIndex;
         private float _refreshOperationAt;
+        private GameObject _clearDeckRoot;
         private static readonly string[] OperationKeys = {
             "deck_operations_search", "deck_operations_sort",
-            "deck_operations_filter", "deck_operations_native"
+            "deck_operations_filter", "deck_operations_native", "deck_operations_clear"
         };
 
         // Runs before card input: Enter in this menu must never add/remove a card.
@@ -62,7 +63,17 @@ namespace DuelLinksAccess
                 var current = TryGetDeckEditVC();
                 if (current == null || _vc == null || current.Pointer != _vc.Pointer)
                     throw new InvalidOperationException("Deck editor changed");
-                if (index == 3)
+                if (index == 4)
+                {
+                    if (current.clearButton == null || !current.clearButton.gameObject.activeInHierarchy
+                        || !current.clearButton.IsInteractable())
+                        throw new InvalidOperationException("Clear deck unavailable");
+                    // Use the same entry point as the native trash button.
+                    // It owns confirmation; never call doClear or save here.
+                    _clearDeckRoot = current.gameObject;
+                    current.ClearClicked();
+                }
+                else if (index == 3)
                     current.deckMenuClicked();
                 else
                 {
@@ -96,6 +107,18 @@ namespace DuelLinksAccess
 
         private void RefreshAfterOperation()
         {
+            if (_clearDeckRoot != null)
+            {
+                if (_vc == null || _vc.gameObject != _clearDeckRoot) _clearDeckRoot = null;
+                else if (_vc.deckInfo?.mainDeck != null && _vc.deckInfo.extraDeck != null
+                    && _vc.deckInfo.mainDeck.Count == 0 && _vc.deckInfo.extraDeck.Count == 0)
+                {
+                    _clearDeckRoot = null;
+                    RefreshAllLists();
+                    _focusIndex = 0;
+                    ScreenReader.Say(Loc.Get("deck_clear_unsaved"));
+                }
+            }
             if (_refreshOperationAt <= 0f || Time.unscaledTime < _refreshOperationAt) return;
             _refreshOperationAt = 0f;
             var list = GetCurrentList();
