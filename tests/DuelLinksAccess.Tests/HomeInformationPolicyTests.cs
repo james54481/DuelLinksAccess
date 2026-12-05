@@ -3,6 +3,10 @@ namespace DuelLinksAccess.Tests;
 public class HomeInformationPolicyTests
 {
     [Theory]
+    [InlineData("file://Event/Ev0159/Images/#/GUI_T_Banner", "home_information_goha_rush_festival")]
+    [InlineData("file://Event/Ev0059/Images/#/GUI_T_Banner", "home_information_tour_guide_bingo")]
+    [InlineData("file://Event/Ev9999/Images/#/GUI_T_Banner", null)]
+    [InlineData("file://Other/Ev0159/Images/#/GUI_T_Banner", null)]
     [InlineData("file://Special/Images/#/Campaign145_Banner1", "home_information_daily_dream_packs")]
     [InlineData("file://Special/Images/#/Campaign15_Banner1", "home_information_exp_bonus")]
     [InlineData("file://Temp/Event/Ev0196/Images/#/GUI_T_Banner2", "home_information_duelist_road_lottery")]

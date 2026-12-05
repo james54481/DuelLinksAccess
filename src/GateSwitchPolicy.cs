@@ -19,6 +19,8 @@ namespace DuelLinksAccess
                 "Images/Gate/#/GUI_T_GateLogo_s005" => "ZEXAL",
                 "Images/Gate/#/GUI_T_GateLogo_s006" => "ARC-V",
                 "Images/Gate/#/GUI_T_GateLogo_s007" => "VRAINS",
+                "Images/Gate/#/GUI_T_GateLogo_s008" => "SEVENS",
+                "Images/Gate/#/GUI_T_GateLogo_s009" => "GO RUSH!!",
                 _ => null
             };
         }

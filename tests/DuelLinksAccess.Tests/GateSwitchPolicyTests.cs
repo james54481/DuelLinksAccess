@@ -10,6 +10,8 @@ public class GateSwitchPolicyTests
     [InlineData("Images/Gate/#/GUI_T_GateLogo_s005", "ZEXAL")]
     [InlineData("Images/Gate/#/GUI_T_GateLogo_s006", "ARC-V")]
     [InlineData("Images/Gate/#/GUI_T_GateLogo_s007", "VRAINS")]
+    [InlineData("Images/Gate/#/GUI_T_GateLogo_s008", "SEVENS")]
+    [InlineData("Images/Gate/#/GUI_T_GateLogo_s009", "GO RUSH!!")]
     [InlineData("Temp/Event/Ev0201/Images/#/GUI_T_GateLogo", "EVENT")]
     [InlineData("Images/Gate/#/GUI_T_GateLogo_s999", null)]
     [InlineData("Images/Gate/#/GUI_T_GateLogo_s001_other", null)]

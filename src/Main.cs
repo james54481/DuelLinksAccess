@@ -17,7 +17,7 @@ using System.Collections;
 //   See docs/technical-reference.md section "CRITICAL: Accessing Game Code"
 // ============================================================================
 
-[assembly: MelonInfo(typeof(DuelLinksAccess.Main), "DuelLinksAccess", "1.4.2.10", "DuelLinksAccess Team")]
+[assembly: MelonInfo(typeof(DuelLinksAccess.Main), "DuelLinksAccess", "1.4.2.11", "DuelLinksAccess Team")]
 [assembly: MelonGame("Konami Digital Entertainment Co., Ltd.", "Yu-Gi-Oh! DUEL LINKS")]
 
 namespace DuelLinksAccess
@@ -1010,8 +1010,10 @@ namespace DuelLinksAccess
             try
             {
                 // Unity: (0,0)=bottom-left client. Windows: (0,0)=top-left screen.
+                if (!TutorialArrowPolicy.IsWithinViewport(unityPos.x, unityPos.y, Screen.width, Screen.height))
+                    return false;
                 int clientX = (int)unityPos.x;
-                int clientY = Screen.height - (int)unityPos.y;
+                int clientY = Screen.height - 1 - (int)unityPos.y;
 
                 POINT pt;
                 pt.X = clientX;
@@ -1021,7 +1023,10 @@ namespace DuelLinksAccess
                     return false;
                 if (hwnd == System.IntPtr.Zero) hwnd = GetActiveWindow();
 
-                if (hwnd == System.IntPtr.Zero || !ClientToScreen(hwnd, ref pt))
+                if (hwnd == System.IntPtr.Zero || !GetClientRect(hwnd, out var bounds)
+                    || clientX < bounds.Left || clientX >= bounds.Right
+                    || clientY < bounds.Top || clientY >= bounds.Bottom
+                    || !ClientToScreen(hwnd, ref pt))
                 {
                     DebugLogger.Log(LogCategory.Game, "Main",
                         $"Hardware mouse ({reason}): no window handle or ClientToScreen failed");
@@ -1042,7 +1047,8 @@ namespace DuelLinksAccess
                     $"from Unity ({unityPos.x:F0}, {unityPos.y:F0}), " +
                     $"SetForegroundWindow={fg}");
 
-                SetCursorPos(pt.X, pt.Y);
+                if (GetForegroundWindow() != hwnd || !SetCursorPos(pt.X, pt.Y))
+                    return false;
                 mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, System.UIntPtr.Zero);
                 mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, System.UIntPtr.Zero);
                 return true;
@@ -1249,7 +1255,13 @@ namespace DuelLinksAccess
                 var physicTarget = arrowVc.physicTarget;
                 var dispTarget = arrowVc.dispTarget;
                 var clickTarget = physicTarget ?? dispTarget;
-                if (clickTarget == null) { ScreenReader.Say("Arrow has no physics or display target"); return; }
+                if (clickTarget == null)
+                {
+                    if (GameStateTracker.CurrentScreen == GameScreen.Duel)
+                        DuelTutorialUiPointer.TryRoute(arrowVc, GetIpclickGO(arrowVc), dispatch: false);
+                    ScreenReader.Say("Arrow has no physics or display target");
+                    return;
+                }
 
                 var cam = arrowVc.targetCamera;
                 if (cam == null) cam = Camera.main;
@@ -1317,65 +1329,66 @@ namespace DuelLinksAccess
                 MelonLogger.Msg("=== F11: Activate arrow target ===");
 
                 var arrowVc = FindCurrentArrowVc(out string mgrName);
+                DuelTutorialSnapshot.Capture(arrowVc);
                 if (arrowVc == null)
                 {
                     ScreenReader.Say(Loc.Get("tutorial_arrow_no_arrow"));
                     return;
                 }
 
+                var maximum = Il2CppYgomGame.Duel.DuelClient.instance?.worker2d?.selMaxEffDialog;
+                if (DuelHandler.IsMaximumEffectOpen(maximum))
+                {
+                    ScreenReader.Say(Loc.Get("duel_max_effect_keys"));
+                    return;
+                }
+
                 MelonLogger.Msg($"F11: found TutorialArrow in {mgrName} manager");
 
-                // Step 1: invoke ipclick handlers directly. This is what
-                // satisfies the tutorial gate for most pointer arrows even
-                // when the visible click "fails" (RegistPointerCurrentRaycast
-                // returning false).
-                bool dispatched = InvokeArrowIpclickDirect(arrowVc);
-
-                // Step 2: hardware mouse click at the target's screen
-                // position. Some arrows need both — ipclick wakes the gate,
-                // the hardware click satisfies any focus/raycast checks.
-                bool clickedHardware = false;
-                var physicTarget = arrowVc.physicTarget;
-                var dispTarget = arrowVc.dispTarget;
-                var clickTarget = physicTarget ?? dispTarget;
+                // Resolve geometry before dispatching any input. An off-screen pooled
+                // control (such as DuelListCard) must not cause an external click.
+                bool hasPosition = false;
+                Vector2 position = default;
+                var clickTarget = arrowVc.physicTarget ?? arrowVc.dispTarget;
                 if (clickTarget != null)
                 {
-                    var cam = arrowVc.targetCamera;
-                    if (cam == null) cam = Camera.main;
+                    var cam = arrowVc.targetCamera ?? Camera.main;
                     if (cam != null)
                     {
-                        Vector3 screenPos = cam.WorldToScreenPoint(
-                            clickTarget.transform.position);
-                        MelonLogger.Msg($"F11 target ({clickTarget.name}): " +
-                            $"Unity ({screenPos.x:F0}, {screenPos.y:F0}), " +
-                            $"screen {Screen.width}x{Screen.height}");
-                        clickedHardware = ClickViaHardwareMouse(
-                            new Vector2(screenPos.x, screenPos.y), "F11");
+                        Vector3 projected = cam.WorldToScreenPoint(clickTarget.transform.position);
+                        hasPosition = true;
+                        position = projected.z > 0 ? new Vector2(projected.x, projected.y)
+                            : new Vector2(float.NaN, float.NaN);
                     }
                 }
                 else
                 {
-                    // UI-pointer arrows (e.g. GX Series-unlock: ipclick =
-                    // SeriesButton, physicTarget AND dispTarget null) have no
-                    // world target, but the ipclick handler's own RectTransform
-                    // gives the on-screen button. Step 1's direct OnPointerClick
-                    // is NOT enough for YgomButton handlers — their navigation
-                    // sits behind the real input pipeline (v10.9.0 user log:
-                    // dispatched 1/1, nothing happened). A hardware click at
-                    // the button's center is exactly the sighted tap the arrow
-                    // gate expects, so send that instead of skipping Step 2.
-                    var ipclickGo = GetIpclickGO(arrowVc);
-                    if (ipclickGo != null
-                        && TryGetUiScreenPos(ipclickGo, out Vector2 uiPos))
+                    var uiTarget = GetIpclickGO(arrowVc);
+                    if (Il2CppYgomGame.Duel.DuelClient.GetTutorialWork() != null
+                        && uiTarget != null && !uiTarget.activeInHierarchy)
                     {
-                        MelonLogger.Msg($"F11 UI target ({ipclickGo.name}): " +
-                            $"Unity ({uiPos.x:F0}, {uiPos.y:F0}), " +
-                            $"screen {Screen.width}x{Screen.height}");
-                        clickedHardware = ClickViaHardwareMouse(
-                            uiPos, "F11-ipclickGO");
+                        MelonLogger.Msg($"F11: inactive tutorial UI target {uiTarget.name}; no click sent");
+                        ScreenReader.Say(Loc.Get("tutorial_arrow_no_target"));
+                        return;
                     }
+                    hasPosition = uiTarget != null && TryGetUiScreenPos(uiTarget, out position);
                 }
 
+                if (hasPosition && !TutorialArrowPolicy.IsWithinViewport(position.x, position.y, Screen.width, Screen.height))
+                {
+                    MelonLogger.Msg($"F11: ignored out-of-window target ({position.x:F0}, {position.y:F0}), screen {Screen.width}x{Screen.height}");
+                    if (clickTarget == null && GameStateTracker.CurrentScreen == GameScreen.Duel
+                        && DuelTutorialUiPointer.TryRoute(arrowVc, GetIpclickGO(arrowVc), dispatch: true))
+                    {
+                        ScreenReader.Say(Loc.Get("tutorial_arrow_sent"));
+                        return;
+                    }
+                    ScreenReader.Say(Loc.Get("tutorial_arrow_offscreen"));
+                    return;
+                }
+
+                bool dispatched = InvokeArrowIpclickDirect(arrowVc);
+                bool clickedHardware = hasPosition && ClickViaHardwareMouse(position, "F11", requireForeground: true);
                 if (dispatched || clickedHardware)
                     ScreenReader.Say(Loc.Get("tutorial_arrow_activated"));
                 else
@@ -1391,6 +1404,12 @@ namespace DuelLinksAccess
         // Windows API for hardware mouse simulation
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         private struct POINT { public int X; public int Y; }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool GetClientRect(System.IntPtr hWnd, out RECT rect);
 
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Auto)]
         private static extern System.IntPtr FindWindow(string lpClassName, string lpWindowName);

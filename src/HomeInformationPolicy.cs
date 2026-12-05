@@ -9,6 +9,12 @@ namespace DuelLinksAccess
             => (requested || closing) && atHome && !dialogOpen;
         public static string BannerKey(string path)
         {
+            // james54481, 2026-12-04: verified against the native activity
+            // pages. Shared GUI_T_Banner filenames must not name other events.
+            if (path == "file://Event/Ev0159/Images/#/GUI_T_Banner")
+                return "home_information_goha_rush_festival";
+            if (path == "file://Event/Ev0059/Images/#/GUI_T_Banner")
+                return "home_information_tour_guide_bingo";
             if (path == "file://Event/Ev0202/Images/#/GUI_T_Banner")
                 return "home_information_lukeman_event";
             // Event images reuse GUI_T_Banner2; identify this one by its full

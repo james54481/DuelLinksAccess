@@ -528,6 +528,7 @@ namespace DuelLinksAccess
                     FindButtons(headerRoot);
                 }
 
+                ApplyEncounterDuelLabels();
                 // Post-process: remove duplicates and junk
                 DeduplicateItems();
                 AddFriendControls(_screenRoot);
@@ -568,6 +569,7 @@ namespace DuelLinksAccess
                 AddGiftBoxAccessibility(_screenRoot);
                 AddGiftTicketAccessibility(_screenRoot);
                 AddTreasureEventAccessibility(_screenRoot);
+                AddGrStampAccessibility(_screenRoot);
                 AddScenarioAccessibility(_screenRoot);
                 AddDeckRecipeLabels(_screenRoot);
                 if (_screenRoot.name == "Home")
@@ -2306,6 +2308,23 @@ namespace DuelLinksAccess
 
                 DebugLogger.Log(LogCategory.Handler, "ScreenBtn",
                     $"DeckItem: \"{label}\" GO={go.name}");
+            }
+        }
+
+        private void ApplyEncounterDuelLabels()
+        {
+            string screen = _screenRoot?.name;
+            if (!EncounterDuelMenuPolicy.IsMenu(screen)) return;
+            bool hasNamedDeck = _items.Any(item => item.Type == ItemType.Button
+                && item.Go != null && item.Go.activeInHierarchy
+                && EncounterDuelMenuPolicy.IsNamedDeck(item.Go.name, item.Label));
+            _items.RemoveAll(item => item.Type == ItemType.Button && item.Go != null
+                && EncounterDuelMenuPolicy.Omit(screen, item.Go.name, item.Label, hasNamedDeck));
+            foreach (var item in _items)
+            {
+                if (item.Type != ItemType.Button || item.Go == null) continue;
+                string key = EncounterDuelMenuPolicy.ButtonKey(screen, item.Go.name, item.Label);
+                if (key != null) item.Label = Loc.Get(key);
             }
         }
 

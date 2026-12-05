@@ -1,4 +1,6 @@
 {
+  "home_information_goha_rush_festival": "GOHA RUSH FESTIVAL",
+  "home_information_tour_guide_bingo": "Tour Guide Bingo Missions",
   "treasure_currency_named": "{0}, held {1}",
   "treasure_scene_reward_amount": "Scene unlock reward: {0}, quantity {1}",
   "home_information_lukeman_event": "THE☆LUKEMAN event",
@@ -161,6 +163,13 @@
   "debug_mode": "Debug mode {0}",
   "tutorial_arrow_activated": "Tutorial arrow activated",
   "tutorial_arrow_no_arrow": "No tutorial arrow active",
+  "duel_max_effect_item": "Card {0} of {1}. {2}. {3} {4}",
+  "duel_max_effect_available": "Effect available.",
+  "duel_max_effect_disabled": "Effect unavailable.",
+  "duel_max_effect_keys": "Use the arrow keys to choose an available effect, V to reread it, or Enter to confirm.",
+  "duel_max_effect_not_confirmed": "This effect was not confirmed. Use the arrow keys to choose an available effect.",
+  "tutorial_arrow_sent": "Tutorial click sent.",
+  "tutorial_arrow_offscreen": "The tutorial target is outside the game window. No click was sent.",
   "tutorial_arrow_no_target": "Arrow has no target",
   "hardware_click_no_window": "Hardware click failed: no game window",
   "screen_home": "Home screen",
@@ -892,5 +901,4 @@
   "gacha_received_heading": "Rewards received from this draw",
   "gacha_received_card": "{0}, received {1} cards",
   "gacha_received_item": "{0}, {1} per reward, {2} rewards, total {3}",
-  "gacha_received_single_item": "{0}, received {1}"
-}
+  "gacha_received_single_item": "{0}, received {1}",   "gr_stamp_tile": "Stamp reward",   "gr_stamp_number": "Stamp {0}",   "gr_stamp_quantity": "Quantity {0}" }

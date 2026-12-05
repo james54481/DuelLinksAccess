@@ -9,6 +9,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../../src/DuelLifecycleTracker.cs" Link="Source/DuelLifecycleTracker.cs" />
+    <Compile Include="../../src/MaximumEffectPolicy.cs" Link="Source/MaximumEffectPolicy.cs" />
+    <Compile Include="../../src/TutorialInstructionTracker.cs" Link="Source/TutorialInstructionTracker.cs" />
+    <Compile Include="../../src/TutorialNativeMenuPolicy.cs" Link="Source/TutorialNativeMenuPolicy.cs" />
+    <Compile Include="../../src/EncounterDuelMenuPolicy.cs" Link="Source/EncounterDuelMenuPolicy.cs" />
+    <Compile Include="../../src/GrStampPolicy.cs" Link="Source/GrStampPolicy.cs" />
+    <Compile Include="../../src/MaximumAtkTutorialPolicy.cs" Link="Source/MaximumAtkTutorialPolicy.cs" />
     <Compile Include="../../src/DailyRewardPolicy.cs" Link="Source/DailyRewardPolicy.cs" />
     <Compile Include="../../src/HomeInformationPolicy.cs" Link="Source/HomeInformationPolicy.cs" />
     <Compile Include="../../src/TextEditorPolicy.cs" Link="Source/TextEditorPolicy.cs" />

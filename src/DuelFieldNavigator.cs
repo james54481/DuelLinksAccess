@@ -39,7 +39,7 @@ namespace DuelLinksAccess
     ///   P — Advance to next phase
     ///   Escape — Close action menu or exit navigation
     /// </summary>
-    public class DuelFieldNavigator
+    public partial class DuelFieldNavigator
     {
         #region Constants
 
@@ -332,6 +332,8 @@ namespace DuelLinksAccess
         {
             _openingExtraPicker = false;
             _extraPickerGeneration++;
+            _tutorialMaximumUid = 0;
+            _maximumAtkInspectedUid = 0;
             _currentZone = Zone.Hand;
             _currentRow = RowHand;
             _currentCol = 0;
@@ -352,6 +354,11 @@ namespace DuelLinksAccess
         /// <summary>Force-closes the action menu (e.g., when a dialog appears).</summary>
         public void CancelActionMenu()
         {
+            _tutorialNativeGeneration++;
+            _openingTutorialNativeMenu = false;
+            _tutorialNativeArrowId = 0;
+            _tutorialNativeMask = 0;
+            _tutorialNativeContinuation = false;
             _pendingNativeUid = 0;
             _inActionMenu = false;
             _commands.Clear();
@@ -1492,7 +1499,63 @@ namespace DuelLinksAccess
                 // the popup click, retaining the explicit monster list selection.
                 MelonLogger.Msg($"[ExtraSelect] Native summon-list request player={player} entry=0 wantedUid={wantedUid}");
                 DuelEventAnnouncer.ArmLocalSeatCapture();
-                worker.OnDoCardCommand(player, LocateExtra, ExtraSummonPolicy.PileEntryIndex,
+                var tutorialWork = Il2CppYgomGame.Duel.DuelClient.GetTutorialWork();
+                bool tutorial = tutorialWork != null;
+                MelonLogger.Msg($"[TutorialExtra] route tutorialWork={tutorial} wantedUid={wantedUid}");
+                if (tutorial)
+                {
+                    // Tutorials advance through the native popup's OnCommand,
+                    // not a direct worker command. The pile uses UID -1; the
+                    // desired monster is still verified separately in the list.
+                    var work = tutorialWork;
+                    var menu = worker.cardCom;
+                    uint mask = work.GetCommandMask(player, LocateExtra, 0);
+                    bool bound = menu != null && menu._OnClose_k__BackingField != null
+                        && menu._OnDoCommand_k__BackingField != null;
+                    bool conflicting = menu != null && menu.IsDisp
+                        && (menu.cmdPlayer != player || menu.cmdPosition != LocateExtra || menu.cmdIndex != 0);
+                    if (!ExtraSummonPolicy.CanOpenTutorialPile(player == DuelState.MyPlayerNum(),
+                        wantedUid, mask, bound, conflicting))
+                    {
+                        MelonLogger.Msg($"[TutorialExtra] rejected mask=0x{mask:X} bound={bound} conflicting={conflicting}; no command sent");
+                        ScreenReader.Say(Loc.Get("duel_extra_choice_unavailable"));
+                        yield break;
+                    }
+                    // This instruction is rendered on the duel field, not as
+                    // TutorialArrow. Match the native pile popup and its active
+                    // SummonSp button instead of requiring an overlay arrow.
+                    if (!menu.IsDisp) menu.Open(-1, 4, player, LocateExtra, 0, 0);
+                    bool sent = false;
+                    for (int frame = 0; frame < 60 && generation == _extraPickerGeneration; frame++)
+                    {
+                        yield return null;
+                        var currentWork = Il2CppYgomGame.Duel.DuelClient.GetTutorialWork();
+                        if (currentWork == null || currentWork.Pointer != work.Pointer
+                            || currentWork.GetCommandMask(player, LocateExtra, 0) != mask
+                            || worker.curInputType != Il2CppYgomGame.Duel.Engine.MenuActType.MainPhase) break;
+                        var currentCard = DuelState.GetFieldCard(player, LocateExtra, _extraReadSlot);
+                        if (!currentCard.HasValue || currentCard.Value.UniqueId != wantedUid
+                            || _extraReadUid != wantedUid || _currentZone != Zone.MyExtra) break;
+                        var button = FindCardComButton(menu, Il2CppYgomGame.Duel.Engine.CommandType.SummonSp);
+                        if (!menu.IsDisp || menu.myGameObject?.activeInHierarchy != true
+                            || menu._OnClose_k__BackingField == null || menu._OnDoCommand_k__BackingField == null
+                            || menu.cmdPlayer != player || menu.cmdPosition != LocateExtra || menu.cmdIndex != 0
+                            || !NativeCommandAvailable(button)
+                            || button.cmd != Il2CppYgomGame.Duel.Engine.CommandType.SummonSp
+                            || button.GetComponentInParent<Il2CppYgomGame.Duel.CardCommand>() != menu) continue;
+                        MelonLogger.Msg($"[TutorialExtra] verified native SummonSp button; requesting list wantedUid={wantedUid}");
+                        menu.OnCommand(button);
+                        sent = true;
+                        break;
+                    }
+                    if (!sent)
+                    {
+                        MelonLogger.Msg("[TutorialExtra] native SummonSp button not verified; no command sent");
+                        ScreenReader.Say(Loc.Get("duel_extra_choice_unavailable"));
+                        yield break;
+                    }
+                }
+                else worker.OnDoCardCommand(player, LocateExtra, ExtraSummonPolicy.PileEntryIndex,
                     Il2CppYgomGame.Duel.Engine.CommandType.SummonSp);
                 float deadline = UnityEngine.Time.unscaledTime + 3f;
                 while (UnityEngine.Time.unscaledTime < deadline && generation == _extraPickerGeneration)
@@ -1500,8 +1563,11 @@ namespace DuelLinksAccess
                     yield return null;
                     var list = GetCurrentEmotionalList();
                     if (list?.gameObject?.activeInHierarchy != true || list.isClosing
-                        || list.listType != Il2CppYgomGame.Duel.EmotionalList.ListType.NoramlList
-                        || list.selectMaxNum != 1 || (list.itemList?.Count ?? 0) == 0) continue;
+                        || !ExtraSummonPolicy.IsMonsterPicker(
+                            list.listType == Il2CppYgomGame.Duel.EmotionalList.ListType.NoramlList,
+                            list.listType == Il2CppYgomGame.Duel.EmotionalList.ListType.TutorialSelection,
+                            tutorial, list.selectMaxNum)
+                        || (list.itemList?.Count ?? 0) == 0) continue;
                     var visuals = list.cardList;
                     var items = list.itemList;
                     if (visuals == null) continue;
@@ -1581,6 +1647,9 @@ namespace DuelLinksAccess
             try
             {
                 uint cmdMask = SafeGetCommandMask(player, locate, slotIndex);
+
+                if (isLocalMonster && TryInspectTutorialMaximumAtk(player, locate, slotIndex)) return;
+                if (TryOpenTutorialNativeMenu(player, locate, slotIndex)) return;
 
                 if (isLocalMonster
                     && DiagnosticPolicy.ShouldCollect(Main.DebugMode))
@@ -1775,6 +1844,16 @@ namespace DuelLinksAccess
             int slotIndex = _zoneSlots[_navIndex];
             int player = GetZonePlayer(_currentZone);
             int locate = _zoneLocates[_navIndex];
+
+            if (_tutorialNativeArrowId != 0 && !TutorialRequestCurrent(player, locate, slotIndex,
+                _pendingNativeUid, _tutorialNativeMask, _tutorialNativeArrowId,
+                _tutorialNativeContinuation, requireInput: true))
+            {
+                MelonLogger.Msg("[TutorialNativeMenu] confirmation aborted: tutorial/card/selection changed");
+                CancelActionMenu();
+                ScreenReader.Say(Loc.Get("duel_actions_unknown"));
+                return;
+            }
 
             if (_pendingCardCom != null && _pendingNativeUid > 0
                 && !NativeMenuMatches(_pendingCardCom, player, locate, slotIndex, _pendingNativeUid))

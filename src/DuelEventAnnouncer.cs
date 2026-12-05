@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using MelonLoader;
 
@@ -851,7 +851,8 @@ namespace DuelLinksAccess
             {
                 var worker = Il2CppYgomGame.Duel.DuelClient.instance?.worker2d;
                 return worker?.yesnoDialog?.content?.activeInHierarchy == true
-                    || worker?.selEffDialog?.gameObject?.activeInHierarchy == true;
+                    || worker?.selEffDialog?.gameObject?.activeInHierarchy == true
+                    || DuelHandler.IsMaximumEffectOpen(worker?.selMaxEffDialog);
             }
             catch { return true; }
         }

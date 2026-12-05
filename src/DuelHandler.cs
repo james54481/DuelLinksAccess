@@ -28,7 +28,7 @@ namespace DuelLinksAccess
     /// Field navigation is suppressed when a dialog overlay is active
     /// so DialogHandler can process duel dialogs (Yes/No, effect selection).
     /// </summary>
-    public class DuelHandler
+    public partial class DuelHandler
     {
         #region Fields
 
@@ -38,6 +38,10 @@ namespace DuelLinksAccess
         private readonly DuelPullDownHandler _duelPullDown = new();
         private readonly DuelSkillHandler _skill = new();
         private bool _wasActive;
+        private readonly DuelLifecycleTracker _lifecycle = new();
+        private float _nextLifecycleProbe;
+        private readonly TutorialInstructionTracker _tutorialInstruction = new();
+        private float _nextTutorialInstructionProbe;
         private bool _tutorialArrowAnnounced;
         private bool _tutorialArrowDismissAttempted;
 
@@ -98,6 +102,7 @@ namespace DuelLinksAccess
         /// </summary>
         public void Update()
         {
+            RecoverAfterNativeDuelExit();
             IsConfirmationActive = false;
             if (!IsActive)
             {
@@ -120,6 +125,8 @@ namespace DuelLinksAccess
             if (!_wasActive)
             {
                 _wasActive = true;
+                _tutorialInstruction.Reset();
+                _nextTutorialInstructionProbe = 0f;
                 _tutorialArrowAnnounced = false;
                 _tutorialArrowDismissAttempted = false;
                 _duelResultScanned = false;
@@ -138,6 +145,9 @@ namespace DuelLinksAccess
             bool eligibleSkillDraw = IsAutomaticDrawEligible();
             _skill.Observe(eligibleSkillDraw);
 
+            // Maximum Summon uses a different native effect picker from ordinary cards.
+            if (HandleMaximumEffectDialog()) return;
+
             // Visible yes/no prompts own input even while browsing the event log.
             if (HandleDuelYesNoDialog()) return;
 
@@ -146,6 +156,10 @@ namespace DuelLinksAccess
 
             // Effect selection owns navigation, including its field-view mode.
             if (HandleSelectEffectDialog()) return;
+
+            if (!DuelEventAnnouncer.DuelEnded && !_eventLog.IsBrowsing
+                && GameStateTracker.CurrentScreen != GameScreen.Dialog)
+                ObserveTutorialInstruction();
 
             bool skillInputAllowed = GameStateTracker.CurrentScreen != GameScreen.Dialog
                 && !_fieldNav.InEmotionalList && !_fieldNav.InCardSelect
@@ -200,7 +214,12 @@ namespace DuelLinksAccess
                     // Auto-dismiss click-to-continue arrows silently
                     _tutorialArrowDismissAttempted = true;
                     _tutorialArrowAnnounced = false;
-                    DismissTutorialOverlay();
+                    // 2026-12-04 james54481: native mouse baseline also stalls
+                    // at the Maximum ATK step. Isolate unsolicited overlay
+                    // clicks while retaining explicit Space/F11 activation.
+                    if (Il2CppYgomGame.Duel.DuelClient.GetTutorialWork() != null)
+                        MelonLoader.MelonLogger.Msg("[TutorialOverlay] automatic dismissal disabled for native duel tutorial; awaiting user input");
+                    else DismissTutorialOverlay();
                     return;
                 }
 
@@ -278,6 +297,51 @@ namespace DuelLinksAccess
         #endregion
 
         #region Private Methods
+
+        // Only module state is reset. This does not end a native duel or
+        // send a game command. Content-stack presence protects dialogs and
+        // overlays; a brief transition or unreadable snapshot is not an exit.
+        private void RecoverAfterNativeDuelExit()
+        {
+            if (!DuelEventAnnouncer.InDuel)
+            { _lifecycle.Reset(); return; }
+            float now = Time.unscaledTime;
+            if (now < _nextLifecycleProbe) return;
+            _nextLifecycleProbe = now + 0.1f;
+            try
+            {
+                var managers = Il2CppYgomSystem.UI.ViewControllerManager.namedManager;
+                if (managers == null || !managers.TryGetValue("content", out var content) || content == null)
+                { _lifecycle.Pause(); return; }
+                var top = content.GetStackTopViewController();
+                if (top?.gameObject?.activeInHierarchy != true)
+                { _lifecycle.Pause(); return; }
+                string name = top.gameObject.name;
+                bool hasDuel = false;
+                foreach (string owner in new[] { "content", "subcontent" })
+                {
+                    if (!managers.TryGetValue(owner, out var manager) || manager == null) continue;
+                    int count = manager.GetStackCount();
+                    if (count < 0 || count > 32) { _lifecycle.Pause(); return; }
+                    for (int i = 0; i < count; i++)
+                    {
+                        var vc = manager.GetStackViewController(i);
+                        if (vc?.gameObject == null) { _lifecycle.Pause(); return; }
+                        if (vc.gameObject.name == "DuelClient") hasDuel = true;
+                    }
+                }
+                if (_lifecycle.Observe(true, true, hasDuel, name, now))
+                {
+                    MelonLoader.MelonLogger.Msg($"[DuelLifecycle] Native duel left content stacks; clearing stale module state on {name}");
+                    DuelEventAnnouncer.Reset();
+                    _lifecycle.Reset();
+                    // The ordinary inactive branch below clears navigation,
+                    // event browsing and pending tutorial menu confirmations.
+                }
+            }
+            catch { _lifecycle.Pause(); }
+        }
+
 
         private void ProcessLogBrowsing()
         {
@@ -499,6 +563,20 @@ namespace DuelLinksAccess
             // Don't interrupt log browsing with live announcements
             if (_eventLog.IsBrowsing) return;
 
+            // WaitInput often follows the more useful tutorial instruction in
+            // the same frame. Do not let a generic cue interrupt that speech.
+            if (!queued && string.Equals(message, Loc.Get("duel_your_move"), System.StringComparison.Ordinal)
+                && IsActive && !DuelEventAnnouncer.DuelEnded
+                && GameStateTracker.CurrentScreen != GameScreen.Dialog)
+            {
+                ObserveTutorialInstruction(force: true);
+                if (_tutorialInstruction.HasRecentInstruction(Time.unscaledTime))
+                {
+                    DebugLogger.Log(LogCategory.Game, "TutorialInstruction", "Skipped generic WaitInput speech after tutorial instruction.");
+                    return;
+                }
+            }
+
             if (queued)
                 ScreenReader.SayQueued(message);
             else
@@ -597,6 +675,43 @@ namespace DuelLinksAccess
                 DebugLogger.Log(LogCategory.Game, "DuelHandler",
                     $"DismissTutorialOverlay error: {ex.Message}");
             }
+        }
+
+        // Read the native tutorial banner without changing input or navigation.
+        private void ObserveTutorialInstruction(bool force = false)
+        {
+            float now = Time.unscaledTime;
+            if (!force && now < _nextTutorialInstructionProbe) return;
+            _nextTutorialInstructionProbe = now + 0.2f;
+            try
+            {
+                if (Il2CppYgomGame.Duel.DuelClient.GetTutorialWork() == null) return;
+                var worker = Il2CppYgomGame.Duel.DuelClient.instance?.worker2d;
+                if (worker == null) return;
+
+                var tutorial = worker.msgWndTuto;
+                var info = worker.infoMsg;
+                var instruction = tutorial != null && tutorial.isActiveAndEnabled
+                    ? ReadVisibleTutorialLabel(tutorial.message) : null;
+                if (string.IsNullOrWhiteSpace(instruction) && info != null && info.isActiveAndEnabled)
+                    instruction = ReadVisibleTutorialLabel(info.infoText);
+
+                if (_tutorialInstruction.Observe(instruction, out var announcement, now))
+                {
+                    MelonLoader.MelonLogger.Msg($"[TutorialInstruction] Visible: {announcement}");
+                    ScreenReader.SayQueued(announcement);
+                }
+            }
+            catch
+            {
+                // Native objects can disappear during scene transitions.
+            }
+        }
+
+        private static string ReadVisibleTutorialLabel(UnityEngine.UI.Text label)
+        {
+            if (label == null || !label.isActiveAndEnabled || label.color.a <= 0.01f) return null;
+            return SpeechTextFormatter.StripRichText(label.text);
         }
 
         /// <summary>

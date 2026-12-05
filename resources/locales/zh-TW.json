@@ -1,4 +1,6 @@
 {
+  "home_information_goha_rush_festival": "葛瓦超速節",
+  "home_information_tour_guide_bingo": "導遊的任務賓果",
   "treasure_currency_named": "{0}，持有 {1}",
   "treasure_scene_reward_amount": "場景解鎖獎勵：{0}，數量 {1}",
   "home_information_lukeman_event": "THE☆魯克人活動",
@@ -161,6 +163,13 @@
   "debug_mode": "偵錯模式{0}",
   "tutorial_arrow_activated": "已啟用教學箭頭目標",
   "tutorial_arrow_no_arrow": "目前沒有教學箭頭",
+  "duel_max_effect_item": "第 {0} 張，共 {1} 張。{2}。{3} {4}",
+  "duel_max_effect_available": "效果可發動。",
+  "duel_max_effect_disabled": "效果不可發動。",
+  "duel_max_effect_keys": "用方向鍵選擇可發動的效果，按 V 重讀，按 Enter 確認。",
+  "duel_max_effect_not_confirmed": "尚未確認這個效果。請用方向鍵選擇可發動的效果。",
+  "tutorial_arrow_sent": "已點擊教學目標。",
+  "tutorial_arrow_offscreen": "教學目標在遊戲視窗外，沒有點擊。",
   "tutorial_arrow_no_target": "教學箭頭沒有目標",
   "hardware_click_no_window": "點擊失敗：找不到遊戲視窗",
   "screen_home": "主畫面",
@@ -892,5 +901,4 @@
   "gacha_received_heading": "此次抽取已領取的獎勵",
   "gacha_received_card": "{0}，獲得 {1} 張",
   "gacha_received_item": "{0}，每份 {1}，共 {2} 份，合計 {3}",
-  "gacha_received_single_item": "{0}，獲得 {1}"
-}
+  "gacha_received_single_item": "{0}，獲得 {1}",   "gr_stamp_tile": "圖章獎勵",   "gr_stamp_number": "圖章{0}號",   "gr_stamp_quantity": "數量 {0}" }

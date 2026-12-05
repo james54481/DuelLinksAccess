@@ -12,6 +12,16 @@ namespace DuelLinksAccess
 
     public static class TutorialArrowPolicy
     {
+        public static bool IsWithinViewport(float x, float y, int width, int height)
+            => x >= 0 && x < width && y >= 0 && y < height;
+
+        internal static bool CanRecoverDuelUi(bool tutorial, bool arrowEnabled, bool swipe,
+            bool worldOrDisplayTarget, bool activeUiTarget)
+            => tutorial && arrowEnabled && !swipe && !worldOrDisplayTarget && activeUiTarget;
+
+        internal static bool ShouldSendRecoveredUi(bool registered, bool exactOrChildHit, bool accepted)
+            => registered && exactOrChildHit && accepted;
+
         public static TutorialArrowShape SafeDefault
             => TutorialArrowShape.UISelectablePointer;
 
