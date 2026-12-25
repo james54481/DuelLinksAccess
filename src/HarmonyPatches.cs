@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Reflection;
 using HarmonyLib;
 using MelonLoader;
@@ -37,8 +37,14 @@ namespace DuelLinksAccess
                 PatchTutorialManagerNotificator(harmony);
                 SummonDiagnostics.Register(harmony);
                 CharacterPortraitBindings.Register(harmony);
+                try { DeckAccessoryRows.Register(harmony); }
+                catch (Exception ex) { MelonLogger.Warning("[DeckAccessories] " + ex.Message); }
+                try { TraderCostRows.Register(harmony); } catch (Exception ex) { MelonLogger.Warning("[TraderCost] " + ex.Message); }
+                CharacterSeriesBindings.Register(harmony);
+                DuelRoomPickerBindings.Register(harmony);
                 DeckSaveFeedback.Register(harmony);
                 HomeInformation.Register(harmony);
+                try { EventShopPriceBindings.Register(harmony); } catch (Exception ex) { MelonLogger.Warning("[ShopPrice] " + ex.Message); }
 
                 _applied = HarmonyPatchPolicy.RequiredPatchesApplied(
                     push, pop, runEffect);

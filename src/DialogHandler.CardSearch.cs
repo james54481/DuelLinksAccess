@@ -53,8 +53,11 @@ namespace DuelLinksAccess
             {
                 InputField input = vc.wrapInputField?.m_InputField;
                 if (input == null || !input.gameObject.activeInHierarchy) return;
-                bool deckSearch = GetTopVcRoot("content")?.name == "DeckSelect";
-                var purpose = deckSearch ? TextEditPurpose.DeckSearch : TextEditPurpose.CardSearch;
+                var contentRoot = GetTopVcRoot("content");
+                bool shopSearch = contentRoot?.name == "ShopLineup"
+                    && AccessibleUiText.ReadParts(root).Exists(ShopSearchPolicy.IsNativeSearch);
+                var purpose = shopSearch ? TextEditPurpose.ShopCardTextSearch
+                    : TextEditorPolicy.SearchPurpose(DuelRoomSearchData.IsPage(contentRoot), contentRoot?.name == "DeckSelect");
                 var wrapper = vc.wrapInputField.transform;
                 var searchButton = vc.searchTextButton;
                 int insert = _items.FindIndex(it => it.Go != null
@@ -66,7 +69,7 @@ namespace DuelLinksAccess
                 var item = new DialogItem
                 {
                     Go = root, Type = ItemType.Button,
-                    LiveLabel = () => Loc.Get(deckSearch ? "deck_search_deck_input" : "deck_search_input", string.IsNullOrEmpty(input.text)
+                    LiveLabel = () => Loc.Get(TextEditorPolicy.SearchInputKey(purpose), string.IsNullOrEmpty(input.text)
                         ? Loc.Get("deck_search_empty") : input.text)
                 };
                 item.Label = item.LiveLabel();

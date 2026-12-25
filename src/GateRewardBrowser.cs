@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using UnityEngine;
 using Il2CppYgomSystem.UI;
@@ -76,6 +76,13 @@ namespace DuelLinksAccess
                 ScreenReader.Say(Loc.Get("gate_rewards_changed"));
                 return true;
             }
+            if (InputManager.TryConsumeListBoundary(_snapshot.Cards.Length, out int boundaryIndex))
+            {
+                _index = boundaryIndex;
+                Speak(false);
+                return true;
+            }
+
             if (InputManager.TryConsumeKeyDown(KeyCode.Escape) || InputManager.TryConsumeKeyDown(KeyCode.Backspace))
             {
                 _snapshot = null; _gate = null;

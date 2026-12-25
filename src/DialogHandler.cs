@@ -151,6 +151,7 @@ namespace DuelLinksAccess
             // New dialog appeared or stacked dialog changed — start delayed scan
             if (vcChanged)
             {
+                ClearRoomModeRefresh();
                 _deckFilterFocusGo = null;
                 _deckFilterFocusRoot = null;
                 _lastDialogName = currentName;
@@ -170,6 +171,10 @@ namespace DuelLinksAccess
                 if (currentName == "TutorialArrowPart")
                 {
                     _scanDelay = 0.3f;
+                }
+                else if (OpeningDominationSupport(currentName))
+                {
+                    _scanDelay = 0.8f;
                 }
                 else if (!DuelEventAnnouncer.InDuel)
                 {
@@ -200,8 +205,10 @@ namespace DuelLinksAccess
             }
 
             PollEventDetailTabs();
+            PollDominationRewards();
             PollAutoDeckConditions();
             PollAutoDeckSeed();
+            if (PollDeckAccessoryTab()) return;
 
             // Tab-aware rescan: after clicking a tab button, rescan content
             // even though the VC instanceId hasn't changed
@@ -278,6 +285,7 @@ namespace DuelLinksAccess
 
         private void ScanDialog(bool focusNameConfirmation = false)
         {
+            _compactClaimButton = null;
             _items.Clear();
             _focusIndex = 0;
 
@@ -314,15 +322,37 @@ namespace DuelLinksAccess
 
                 // Read and announce dialog text first (Say to interrupt "Dialog" announcement).
                 // Skip re-announcing identical text on retry scans.
+                bool reportRoomModeSelection = _roomModeRefreshRoot == dialogRoot;
                 bool reportFilterSelection = _deckFilterFocusRoot == dialogRoot && _deckFilterFocusGo != null;
                 bool reportIconSelection = _playerIconRefreshRoot == dialogRoot;
+                bool reportDeckAccessoryTab = _deckAccessoryTabRefreshRoot == dialogRoot;
                 _playerIconRefreshRoot = null;
                 string dialogText = dialogRoot.GetComponent<Il2CppYgomGame.Deck.DrawTestViewController>() != null
                     ? Loc.Get("deck_trial_help") : ReadDialogText(dialogRoot);
                 dialogText = DeckCopySpeech.Confirmation(GetTopVcRoot("content"), dialogText);
-                if (!reportFilterSelection && !reportIconSelection && dialogRoot.name != "AutoDeckDialog" && !IsGameHelpPage(dialogRoot) && !HasEventDetailTabs(dialogRoot) && !IsEventGachaRewardList(dialogRoot) && !IsEventGachaReceipt(dialogRoot) && FindSettings(dialogRoot) == null && !string.IsNullOrEmpty(dialogText) && dialogText != _lastDialogText)
+                bool legacyMissionReceipt = SetLegacyMissionReceipt(dialogRoot, dialogText);
+                bool roomSearchFilter = IsRoomSearchFilter(dialogRoot);
+                bool roomSearchInfo = IsRoomSearchInfo(dialogRoot);
+                if (roomSearchFilter) dialogText = Loc.Get("room_search_filterhelp");
+                if (roomSearchInfo) dialogText = Loc.Get("room_search_infohelp");
+                var roomModeRows = ReadRoomModeRows(dialogRoot);
+                if (roomModeRows != null) dialogText = Loc.Get("room_mode_help");
+                var roomPicker = ReadRoomPicker(dialogRoot);
+                if (roomPicker != null) dialogText = Loc.Get("room_picker_help", roomPicker.Title);
+                var deckAccessoryPicker = GetDeckAccessoryPicker(dialogRoot);
+                if (deckAccessoryPicker != null) dialogText = deckAccessoryPicker.title?.text ?? "";
+                bool styleMissionDialog = false;
+                // Preserve the full text for Tab while giving the mission list its own short opening.
+                if (dialogRoot.name == "HtjsonDialog")
+                    styleMissionDialog = dialogRoot.GetComponentsInChildren<Selectable>(false)
+                        .Any(control => control != null && StyleMissionRowPath(control.gameObject, dialogRoot) != null);
+                var supportMap = GetTopVcRoot("content");
+                var supportBody = DominationMapPolicy.Page(supportMap?.name) ? ReadDominationSupport(dialogRoot) : null;
+                bool dominationRewards = IsDominationRewards(dialogRoot);
+                if (dominationRewards) dialogText = Loc.Get("domination_rewards_help");
+                if (supportBody == null && !dominationRewards && !reportRoomModeSelection && !styleMissionDialog && !reportFilterSelection && !reportIconSelection && !reportDeckAccessoryTab && dialogRoot.name != "AutoDeckDialog" && !IsGameHelpPage(dialogRoot) && !HasEventDetailTabs(dialogRoot) && !IsEventGachaRewardList(dialogRoot) && !IsEventGachaReceipt(dialogRoot) && FindSettings(dialogRoot) == null && !string.IsNullOrEmpty(dialogText) && dialogText != _lastDialogText)
                 {
-                    AnnounceDialogText(dialogText);
+                    AnnounceDialogText(IsShopIntroduction(dialogRoot) ? Loc.Get("shop_intro_help") : dialogText);
                 }
 
                 // Find sliders in the dialog hierarchy (including inactive — just loaded)
@@ -330,6 +360,19 @@ namespace DuelLinksAccess
 
                 // Find clickable buttons in the dialog hierarchy
                 FindButtons(dialogRoot);
+                if (supportBody != null && _items.Count == 1 && _items[0].Type == ItemType.Button
+                    && (_items[0].Label == "關閉" || _items[0].Label == "Close"))
+                {
+                    ConfirmDominationSupport(supportMap);
+                    _dialogRoot = dialogRoot;
+                    var supportSpeech = Loc.Get("domination_support_help", supportBody);
+                    _textMode = false;
+                    if (_lastDialogText != supportSpeech) AnnounceDialogText(supportSpeech);
+                    _lastDialogText = supportSpeech;
+                    return;
+                }
+                if (supportBody != null && dialogText != _lastDialogText)
+                    AnnounceDialogText(dialogText); // Preserve generic handling if the native controls changed.
                 AddRouletteDifficultyButtons(dialogRoot);
 
                 AddPurchaseControls(dialogRoot);
@@ -347,7 +390,8 @@ namespace DuelLinksAccess
 
                 // Deck accessory dialogs (sleeve / mat / ace card): name the
                 // image-only grid cells and preview buttons from the VC data
-                ApplyAccessoryLabels(dialogRoot);
+                if (deckAccessoryPicker == null || !ApplyDeckAccessoryPicker(deckAccessoryPicker))
+                    ApplyAccessoryLabels(dialogRoot);
 
                 // Auto Deck Build dialog: name the All/Rest/skill toggles with
                 // their current selected state and the deck-size/advanced
@@ -408,13 +452,23 @@ namespace DuelLinksAccess
                 if (_settingsVc == null) TidyHtjsonListItems();
                 AddEventGachaRewardList(dialogRoot);
                 AddEventGachaReceipt(dialogRoot);
+                if (dominationRewards) ApplyDominationRewards(dialogRoot);
                 ApplyFriendReplayLabel(dialogRoot, dialogText);
                 ApplyBoostItemLabels(dialogRoot);
-                ApplyChronicleItemLabels(dialogRoot);
+                if (styleMissionDialog) styleMissionDialog = ApplyStyleMissionRows(dialogRoot);
+                if (!styleMissionDialog) ApplyChronicleItemLabels(dialogRoot);
                 AddSkillCostRows(dialogRoot);
+                ApplyEventCharacterChoices(dialogRoot);
+                TidyTextLanguagePicker(dialogRoot);
+                ApplyCharacterSeriesLabels(dialogRoot);
+                ApplyRoomPicker(roomPicker);
+                ApplyRoomModeRows(dialogRoot, roomModeRows);
+                ApplyRoomSearchDialog(dialogRoot);
                 TidyGateSwitchItems(dialogRoot);
                 TidyGateRewardRateItems(dialogRoot);
                 ApplyGameHelp(dialogRoot);
+                ApplyShopIntroduction(dialogRoot);
+                if (!legacyMissionReceipt && TryApplyBulkClaimReward(dialogRoot, dialogText)) return;
                 // Scrollbars and their handles are not separate keyboard
                 // destinations. Keep the native scroll view and real sliders.
                 _items.RemoveAll(item => item.Go != null
@@ -430,6 +484,8 @@ namespace DuelLinksAccess
 
                 if (_items.Count > 0)
                     _items.RemoveAll(item => item.Go != null && LabelExtractor.IsSkillReceiptIcon(item.Go));
+
+                if (!legacyMissionReceipt && TryCompactClaimReward(dialogRoot)) return;
 
                 MelonLogger.Msg($"[Dialog] Found {_items.Count} interactive items");
 
@@ -464,6 +520,22 @@ namespace DuelLinksAccess
                     AnnounceCurrentItem();
                     return;
                 }
+                if (reportRoomModeSelection && RestoreRoomModeFocus(dialogRoot)) return;
+                if (reportDeckAccessoryTab)
+                {
+                    _deckAccessoryTabRefreshRoot = null;
+                    _textMode = false;
+                    _lastDialogText = dialogText;
+                    if (_focusIndex >= 0 && _focusIndex < _items.Count)
+                    {
+                        var focused = _items[_focusIndex];
+                        string label = focused.LiveLabel?.Invoke() ?? focused.Label;
+                        ScreenReader.Say(string.IsNullOrWhiteSpace(_deckAccessoryTabFeedback) ? label
+                            : label + "。 " + _deckAccessoryTabFeedback);
+                    }
+                    _deckAccessoryTabFeedback = null;
+                    return;
+                }
                 if (reportIconSelection && _items.Count > 0)
                 {
                     _textMode = false;
@@ -474,7 +546,7 @@ namespace DuelLinksAccess
 
 
                 // If dialog has tabs, announce the active tab name
-                string activeTabName = _settingsVc == null ? GetActiveTabName(dialogRoot) : null;
+                string activeTabName = _settingsVc == null && deckAccessoryPicker == null ? GetActiveTabName(dialogRoot) : null;
                 if (activeTabName != null)
                     ScreenReader.SayQueued(IsDeckFilter(dialogRoot) ? Loc.Get("deck_filter_tab", activeTabName) : activeTabName + " tab");
 
@@ -486,7 +558,10 @@ namespace DuelLinksAccess
                 if (_items.Count > 0)
                 {
                     _textMode = false;
-                    ScreenReader.SayQueued(Loc.Get("dialog_buttons", _items.Count));
+                    if (styleMissionDialog)
+                        ScreenReader.Say(Loc.Get("style_mission_help"));
+                    else
+                        ScreenReader.SayQueued(Loc.Get(deckAccessoryPicker != null ? "deck_accessory_help" : "dialog_buttons", _items.Count));
                     if (focusNameConfirmation)
                     {
                         int confirm = _items.FindIndex(item => item.Type == ItemType.Button
@@ -1203,8 +1278,8 @@ namespace DuelLinksAccess
                 var button = item.Go.GetComponent<Button>();
                 if (button == null) continue;
                 int number = ++ordinal;
-                string knownName = null;
-                int? knownCid = null;
+                int? knownCid = ReadTutorialCharacterBinding(button, vc);
+                string knownName = knownCid.HasValue ? ResolveCharaName(knownCid.Value) : null;
                 item.Go = root; // NativeAction validates the current dialog instance.
                 item.LiveLabel = () => knownName == null ? Loc.Get("tutorial_character_option", number)
                     : vc.cid == knownCid ? Loc.Get("deck_auto_selected", knownName) : knownName;
@@ -1787,11 +1862,11 @@ namespace DuelLinksAccess
                 var tf = item.Go.transform;
 
                 if (IsSameOrRelated(tf, protectorTf))
-                    item.Label = Loc.Get("accessory_confirm_sleeve_toggle",
-                        Loc.Get(protectorOn ? "accessory_checked" : "accessory_unchecked"));
+                    item.LiveLabel = () => Loc.Get("accessory_confirm_sleeve_toggle",
+                        Loc.Get(vc.protectorToggle?.isOn == true ? "accessory_checked" : "accessory_unchecked"));
                 else if (IsSameOrRelated(tf, duelFieldTf))
-                    item.Label = Loc.Get("accessory_confirm_mat_toggle",
-                        Loc.Get(duelFieldOn ? "accessory_checked" : "accessory_unchecked"));
+                    item.LiveLabel = () => Loc.Get("accessory_confirm_mat_toggle",
+                        Loc.Get(vc.duelFieldToggle?.isOn == true ? "accessory_checked" : "accessory_unchecked"));
                 else if (IsSameOrRelated(tf, yesTf) && IsJunkLabel(item.Label, item.Go))
                     item.Label = Loc.Get("accessory_confirm_yes");
                 else if (IsSameOrRelated(tf, noChangeTf) && IsJunkLabel(item.Label, item.Go))
@@ -2309,6 +2384,13 @@ namespace DuelLinksAccess
                 return;
             }
 
+            if (InputManager.TryConsumeListBoundary(_items.Count, out int boundaryIndex))
+            {
+                _focusIndex = boundaryIndex;
+                AnnounceCurrentItem();
+                return;
+            }
+
             if (InputManager.TryConsumeKeyDownOrRepeat(KeyCode.UpArrow))
             {
                 _focusIndex--;
@@ -2357,7 +2439,9 @@ namespace DuelLinksAccess
                 var root = GetTopVcRoot(_activeManager);
                 if (root != null)
                 {
-                    string text = ReadDialogText(root);
+                    var support = DominationMapPolicy.Page(GetTopVcRoot("content")?.name)
+                        ? ReadDominationSupport(root) : null;
+                    string text = support == null ? ReadDialogText(root) : Loc.Get("domination_support_help", support);
                     if (!string.IsNullOrEmpty(text))
                         ScreenReader.Say(text);
                     else
@@ -2395,7 +2479,11 @@ namespace DuelLinksAccess
             int total = _items.Count;
 
             string msg;
-            if (item.Type == ItemType.Header)
+            if (_compactClaimButton != null && item.Go == _compactClaimButton)
+            {
+                msg = item.Label;
+            }
+            else if (item.Type == ItemType.Header)
             {
                 msg = Loc.Get("dialog_heading", item.Label, pos, total);
             }
@@ -2518,6 +2606,7 @@ namespace DuelLinksAccess
 
             try
             {
+                TrackLegacyMissionClaim(item);
                 MelonLogger.Msg($"[Dialog] Activating: {item.Label} ({item.Go.name})");
 
                 // Diagnostics: log interactable state and toggle status at activation time
@@ -2713,6 +2802,7 @@ namespace DuelLinksAccess
         /// </summary>
         private bool TryActivateSpecialDialog(DialogItem item)
         {
+            bool guardedConfirm = false;
             try
             {
                 if (PurchaseAccessibility.Activate(item.Go)) return true;
@@ -2742,9 +2832,29 @@ namespace DuelLinksAccess
                     Il2CppYgomGame.Menu.ConfirmDialogViewController>("dialog");
                 if (confirmVc != null)
                 {
+                    guardedConfirm = true;
                     // Determine which button by label
                     string action = AccessibleUiPolicy.ConfirmationAction(item.Label)
                         ?? AccessibleUiPolicy.SemanticAction(item.Go?.name);
+                    if (action == null && item.Label?.Trim() == "變更")
+                    {
+                        var root = confirmVc.gameObject;
+                        var selectable = GetNearestSelectable(item.Go);
+                        if (root != null && root == _dialogRoot && root.activeInHierarchy
+                            && GetTopVcInstanceId("dialog") == root.GetInstanceID()
+                            && item.Go != null && item.Go.activeInHierarchy
+                            && item.Go.transform.IsChildOf(root.transform)
+                            && selectable?.IsInteractable() == true)
+                        {
+                            var trader = GetTopVc("sub")?.TryCast<Il2CppYgomGame.CardList.CardGetterViewController>();
+                            if (trader?.gameObject?.activeInHierarchy != true)
+                                trader = GetTopVc("content")?.TryCast<Il2CppYgomGame.CardList.CardGetterViewController>();
+                            if (trader?.gameObject?.activeInHierarchy == true && (trader.selList?.Count ?? 0) > 0
+                                && AccessibleUiPolicy.IsTraderFinishConfirmation(item.Label,
+                                    trader.Mode.ToString(), confirmVc.title?.text, confirmVc.description?.text))
+                                action = "confirm";
+                        }
+                    }
                     if (action == "cancel")
                     {
                         MelonLogger.Msg("[Dialog] ConfirmDialog: calling OnClickedNo()");
@@ -2769,6 +2879,11 @@ namespace DuelLinksAccess
             catch (Exception ex)
             {
                 MelonLogger.Msg($"[Dialog] TryActivateSpecialDialog error: {ex.Message}");
+                if (guardedConfirm)
+                {
+                    ScreenReader.Say(Loc.Get("dialog_click_error"));
+                    return true;
+                }
             }
             return false;
         }

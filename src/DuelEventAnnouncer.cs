@@ -51,10 +51,13 @@ namespace DuelLinksAccess
         private static float _nextPromptPoll;
 
         private readonly record struct PendingPositionChange(
-            int Player, int Locate, int UniqueId, float Deadline);
+            int Player, int Locate, int UniqueId, bool? BeforeDefense,
+            int UpdateSerial, float NextRead, float Deadline);
 
         private static readonly List<PendingPositionChange> _pendingPositionChanges = new();
-        private const float PositionReadDelaySeconds = 0.10f;
+        private static int _positionUpdateSerial;
+        private const float PositionReadDelaySeconds = 0.25f;
+        private const float PositionReadTimeoutSeconds = 1.7f;
         private readonly record struct PendingFlip(int Player, int Locate, int UniqueId,
             float NextRead, float Deadline);
         private static readonly List<PendingFlip> _pendingFlips = new();
@@ -321,6 +324,11 @@ namespace DuelLinksAccess
                     Announce(Loc.Get("duel_fusion"));
                     break;
 
+                case Il2CppYgomGame.Duel.Engine.ViewType.CardUpdate:
+                    // Native public field state is refreshed after the animation.
+                    _positionUpdateSerial++;
+                    break;
+
                 case Il2CppYgomGame.Duel.Engine.ViewType.CardFlipTurn:
                     // Animation-level event also occurs during skill card placement.
                     // Its p2/p3 are not candidate card UIDs. Only CutinFlip below
@@ -376,6 +384,7 @@ namespace DuelLinksAccess
             _opponentWait.Reset();
             _nextPromptPoll = 0f;
             _pendingPositionChanges.Clear();
+            _positionUpdateSerial = 0;
             _pendingFlips.Clear();
             DuelPositionTracker.Reset();
             DuelState.Reset();
@@ -653,35 +662,28 @@ namespace DuelLinksAccess
         {
             int player = param1;
             int locate = param2;
+            if (player is not (0 or 1) || !CardSelectionPolicy.MonsterPosition(locate)) return;
 
-            int uid = 0;
-            try
-            {
-                uid = Il2CppYgomGame.Duel.Engine.DLL_DuelGetCardUniqueID(
-                    player, locate, 0);
-            }
-            catch { }
+            CardSnapshot? card = null;
+            try { card = DuelState.GetFieldCard(player, locate, 0); } catch { }
+            int uid = card?.UniqueId ?? 0;
+            bool? before = card.HasValue ? !card.Value.IsAttack : null;
 
             DebugLogger.Log(LogCategory.Game, "DuelEvent",
-                $"CutinTurn: p1={param1}, p2={param2}, p3={param3}, " +
-                $"player={player}, locate={locate}, uid={uid}");
+                $"CutinTurn: player={player}, locate={locate}, p3={param3}, uid={uid}, beforeDefense={before}");
 
-            if (uid <= 0) return;
-
-            bool? isDef = DuelPositionTracker.ApplyPositionChange(
-                uid, observedIsDefense: null);
-
-            if (!isDef.HasValue)
+            // Server-backed PvP's engine UID query can be zero even when the
+            // real CardRoot is available. Always wait for the same live card
+            // rather than flipping a historical cache entry.
+            _pendingPositionChanges.RemoveAll(change => change.Player == player && change.Locate == locate);
+            if (uid <= 0)
             {
-                _pendingPositionChanges.Add(new PendingPositionChange(
-                    player,
-                    locate,
-                    uid,
-                    UnityEngine.Time.unscaledTime + PositionReadDelaySeconds));
+                AnnouncePositionChange(player, Loc.Get("duel_a_card"), null);
                 return;
             }
-
-            AnnouncePositionChange(player, uid, isDef);
+            float now = UnityEngine.Time.unscaledTime;
+            _pendingPositionChanges.Add(new PendingPositionChange(player, locate, uid, before,
+                _positionUpdateSerial, now + PositionReadDelaySeconds, now + PositionReadTimeoutSeconds));
         }
 
         private static void ResolvePendingPositionChanges()
@@ -690,30 +692,50 @@ namespace DuelLinksAccess
             for (int i = _pendingPositionChanges.Count - 1; i >= 0; i--)
             {
                 PendingPositionChange pending = _pendingPositionChanges[i];
-                if (now < pending.Deadline) continue;
-                _pendingPositionChanges.RemoveAt(i);
-
-                bool? observedIsDefense = null;
-                try
+                if (!InDuel || DuelEnded)
                 {
-                    CardSnapshot? snapshot = DuelState.GetFieldCard(
-                        pending.Player, pending.Locate, 0);
-                    if (snapshot?.UniqueId == pending.UniqueId)
-                        observedIsDefense = !snapshot.Value.IsAttack;
+                    _pendingPositionChanges.RemoveAt(i);
+                    continue;
                 }
-                catch { }
+                if (now < pending.NextRead) continue;
+                bool deadlineReached = now >= pending.Deadline;
+                CardSnapshot? snapshot = null;
+                try { snapshot = DuelState.GetFieldCard(pending.Player, pending.Locate, 0); } catch { }
+                int actualUid = snapshot?.UniqueId ?? 0;
+                // Do not apply the event to a different monster that has since
+                // occupied the same zone.
+                if (actualUid > 0 && actualUid != pending.UniqueId)
+                {
+                    _pendingPositionChanges.RemoveAt(i);
+                    continue;
+                }
 
-                bool? isDefense = DuelPositionTracker.ApplyPositionChange(
-                    pending.UniqueId, observedIsDefense);
-                AnnouncePositionChange(
-                    pending.Player, pending.UniqueId, isDefense);
+                bool? currentDefense = snapshot.HasValue ? !snapshot.Value.IsAttack : null;
+                bool? confirmed = DuelPositionTracker.ConfirmNativeChange(
+                    pending.UniqueId, actualUid, pending.BeforeDefense, currentDefense,
+                    _positionUpdateSerial != pending.UpdateSerial, deadlineReached);
+                if (!confirmed.HasValue && !deadlineReached)
+                {
+                    _pendingPositionChanges[i] = pending with { NextRead = now + 0.10f };
+                    continue;
+                }
+                _pendingPositionChanges.RemoveAt(i);
+                if (confirmed.HasValue)
+                    DuelPositionTracker.ApplyPositionChange(pending.UniqueId, confirmed);
+                // Never derive a hidden name. Use the public snapshot of the
+                // exact same monster, or a generic card label.
+                string name = snapshot.HasValue && actualUid == pending.UniqueId
+                    && (snapshot.Value.IsFaceUp || pending.Player == MyPlayerNum())
+                    ? snapshot.Value.Name : null;
+                DebugLogger.Log(LogCategory.Game, "DuelEvent",
+                    $"Native position player={pending.Player} locate={pending.Locate} uid={actualUid} before={pending.BeforeDefense} current={currentDefense} confirmed={confirmed} update={_positionUpdateSerial != pending.UpdateSerial}");
+                AnnouncePositionChange(pending.Player, name ?? Loc.Get("duel_a_card"), confirmed);
             }
         }
 
         private static void AnnouncePositionChange(
-            int player, int uid, bool? isDef)
+            int player, string cardName, bool? isDef)
         {
-            string cardName = TryGetCardName(uid) ?? Loc.Get("duel_a_card");
             if (!isDef.HasValue)
             {
                 string genericKey = player == MyPlayerNum()

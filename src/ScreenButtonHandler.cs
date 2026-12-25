@@ -99,6 +99,8 @@ namespace DuelLinksAccess
 
         private class ScreenItem
         {
+            public string ShopFocusKey;
+            public string RoomKey;
             public GameObject Go;
             public string Label;
             public ItemType Type;
@@ -202,6 +204,7 @@ namespace DuelLinksAccess
                         "[ScreenBtn] Screen root destroyed while VC name unchanged " +
                         $"('{currentVc}') — forcing rescan to recover input");
                 if (currentVc != _lastVcName) _noticeTabFocus = null;
+                ClearSkillExchangeFilterFocus();
                 _lastVcName = currentVc;
                 _bannerFocusTarget = null;
                 _bannerFocusRoot = null;
@@ -220,6 +223,9 @@ namespace DuelLinksAccess
                 _screenRoot = null;
                 _resultRescanTimer = -1f;
                 _resultSpeech.Reset();
+                _resultExperienceSpeech.Reset();
+                _resultLevelUpRewardSpeech.Reset();
+                _resultLevelUpSpoken = null;
                 _resultPollAt = 0f;
                 _tabRescanDelay = -1f;
             }
@@ -286,8 +292,11 @@ namespace DuelLinksAccess
             }
 
             AccessibleTextEditor.Poll();
+            PollShopLineup();
             PollArenaMenu();
             PollRouletteState();
+            PollDominationMap();
+            PollDominationStory();
             if (_noticeReadDelay >= 0f && (_noticeAnchor == null || !_noticeAnchor.activeInHierarchy)) _noticeReadDelay = -1f;
 
             // In text mode, poll for text changes to auto-read new dialogue
@@ -356,6 +365,7 @@ namespace DuelLinksAccess
             // ordinal or let held arrows move the pending focus elsewhere.
             if (_bannerFocusTarget != null) return;
             if (HomeInformation.Requested && _informationFocus != null && _tabRescanDelay >= 0f) return;
+            if (IsAsyncLineupScreen() && !_scanned) return;
             ProcessInput();
         }
 
@@ -529,6 +539,7 @@ namespace DuelLinksAccess
                 }
 
                 ApplyEncounterDuelLabels();
+                ApplyDeckAccessoryScreen();
                 // Post-process: remove duplicates and junk
                 DeduplicateItems();
                 AddFriendControls(_screenRoot);
@@ -612,6 +623,17 @@ namespace DuelLinksAccess
                 DebugLogger.Log(LogCategory.Handler, "ScreenBtn",
                     $"Found {_items.Count} items");
 
+                ApplyDuelRoomLabels(_screenRoot);
+                ApplyRoomSearch(_screenRoot);
+                ApplyRoomMain(_screenRoot);
+                ApplyDominationMap(_screenRoot);
+                ApplyDominationMapSelect(_screenRoot);
+                ApplyDominationStory(_screenRoot);
+                ApplyAnniversaryLottery(_screenRoot);
+                string pickGiftHelp = ApplyPickGift(_screenRoot);
+                ApplySkillExchangeFilters(_screenRoot);
+                ApplyShopLineup(_screenRoot);
+
                 // Always-on shop-lineup instrumentation: dump the label list
                 // so the next tester log shows exactly what the pack scan
                 // yields (only Back, or the packs once they load async).
@@ -635,6 +657,12 @@ namespace DuelLinksAccess
                     _arenaSignature = ArenaSignature();
                 if (isResultScreen) { _textMode = false; return; }
                 if (_arenaRefreshing) return;
+                if (RestoreSkillExchangeFilterFocus()) return;
+                if (RestoreShopLineupFocus()) return;
+                if (RestoreRoomSearchFocus()) return;
+                if (RestoreRoomMainFocus()) return;
+                if (RestoreDominationFocus()) return;
+                if (RestoreDominationStory()) return;
                 if (RestoreRouletteFocus()) return;
                 if (RestoreDeckSelectionFilterFocus()) return;
                 if (_bannerFocusTarget != null)
@@ -703,7 +731,12 @@ namespace DuelLinksAccess
                     // Htjson pages often have explanatory text alongside buttons
                     // (e.g. Duel Trials quiz descriptions, hint text). Capture it
                     // so T can re-read it, and announce on entry.
-                    if (!playerProfile && !IsDuelTrialsPage(_screenRoot) && KcReportBoard(_screenRoot) == null && !IsTreasureEvent(_screenRoot) && !GiftBoxAccessibility.IsPage(_screenRoot) && (_screenRoot.name == "HtjsonPage" || _screenRoot.name == "TutorialArrowPart"))
+                    if (!string.IsNullOrEmpty(pickGiftHelp))
+                    {
+                        _lastReadText = pickGiftHelp;
+                        ScreenReader.SayQueued(pickGiftHelp);
+                    }
+                    else if (!IsRoomMain(_screenRoot) && !DuelRoomSearchData.IsPage(_screenRoot) && !playerProfile && !IsDuelTrialsPage(_screenRoot) && KcReportBoard(_screenRoot) == null && !IsTreasureEvent(_screenRoot) && !GiftBoxAccessibility.IsPage(_screenRoot) && (_screenRoot.name == "HtjsonPage" || _screenRoot.name == "TutorialArrowPart"))
                     {
                         string pageText = ReadScreenText(_screenRoot);
                         if (!string.IsNullOrEmpty(pageText))
@@ -895,7 +928,7 @@ namespace DuelLinksAccess
         private bool IsResultPage => _screenRoot != null
             && (_screenRoot.name == "ResultBasePage" || _screenRoot.name == "ReplayResult");
 
-        private string ReadResultPageText(GameObject root)
+        private string ReadResultPageText(GameObject root, out string experience, out bool levelUpTransition, out int levelUpLevel, out bool bareMultiplierBanner)
         {
             var rewards = ReadResultRewards(root);
             var values = new List<string>();
@@ -916,7 +949,27 @@ namespace DuelLinksAccess
             if (!insertedRewards) values.AddRange(rewards.Labels);
             // The future level-up reward strip is not this duel's loot.
             // Preserve every numeric Text (including repeated score/quantity values).
-            return ResultPagePolicy.Compose(values);
+            var deferred = new List<string>();
+            bool transition = false;
+            int reachedLevel = 0;
+            bool nativeResult = root.name == "ResultBasePage";
+            Action<string> captureExperience = nativeResult ? deferred.Add : null;
+            Action markTransition = nativeResult ? () => transition = true : null;
+            string xpFactor = null;
+            var parts = ResultExperienceLabels.Apply(values,
+                Loc.Get("result_character_level"), Loc.Get("result_current_exp"),
+                Loc.Get("result_gained_exp"), captureExperience, markTransition,
+                level => reachedLevel = level, factor => xpFactor = factor).ToArray();
+            levelUpTransition = transition;
+            levelUpLevel = reachedLevel;
+            experience = string.Join(". ", deferred.Distinct());
+            bareMultiplierBanner = false;
+            if (!nativeResult) return ResultPagePolicy.Compose(parts);
+            var settlement = ResultPagePolicy.ComposeNative(parts, experience, xpFactor,
+                Loc.Get("result_reward_multiplier"), Loc.Get("result_xp_multiplier"));
+            experience = settlement.Experience;
+            bareMultiplierBanner = settlement.BareBanner;
+            return settlement.Body;
         }
 
         private static readonly HashSet<string> LoggedResultRewardRows = new();
@@ -993,24 +1046,188 @@ namespace DuelLinksAccess
 
         private float _resultPollAt;
         private readonly ResultPageAnnouncement _resultSpeech = new();
+        private readonly ResultExperienceAnnouncement _resultExperienceSpeech = new();
+        private readonly ResultLevelUpRewardSpeech _resultLevelUpRewardSpeech = new();
+        private string _resultLevelUpSpoken;
+
+        private static GameObject FindLevelUpRewardOverlay(GameObject result)
+        {
+            // The received-item timeline can be a sibling of ResultBasePage.
+            // Never search the future rewards strip or unrelated scene roots.
+            var parent = result.transform.parent;
+            for (int i = 0; parent != null && i < parent.childCount; i++)
+            {
+                var child = parent.GetChild(i).gameObject;
+                if (IsLevelUpRewardOverlay(child)) return child;
+            }
+            return result.GetComponentsInChildren<Transform>(false)
+                .Select(t => t.gameObject).FirstOrDefault(IsLevelUpRewardOverlay);
+        }
+
+        private static bool IsLevelUpRewardOverlay(GameObject go)
+            => go != null && go.activeInHierarchy
+                && (go.name == "TIM_LvUp_ItemGet" || go.name == "TIM_LvUp_ItemGet(Clone)");
+
+        private static string ReadBoundLevelUpReward(GameObject result, int level, out string diagnostics)
+        {
+            diagnostics = $"no resolved binding at level {level}";
+            if (level <= 0) return null;
+            var rows = new Dictionary<string, (int type, int item, int skill, int count, string name)>();
+            foreach (var node in result.GetComponentsInChildren<Il2CppYgomSystem.Htjson.HtjsonNode>(false))
+            {
+                if (node == null || !node.gameObject.activeInHierarchy) continue;
+                try
+                {
+                    var data = node.replaceParam;
+                    if (data == null || !data.TryGetValue("%rewardpath%", out var pathValue)) continue;
+                    string path = pathValue?.ToString();
+                    int Int(string key) => data.TryGetValue(key, out var raw)
+                        && int.TryParse(raw?.ToString(), out int value) ? value : -1;
+                    if (!ResultLevelUpRewardSpeech.MatchesGrantedLevel(path, Int("%level%"), level)) continue;
+                    int type = Int("%itemtype%"), item = Int("%itemid%"), skill = Int("%skillid%"), count = Int("%itemnum%");
+                    if (type < 0 || item <= 0 || count <= 0) continue;
+                    if (rows.TryGetValue(path, out var old) &&
+                        (old.type != type || old.item != item || old.skill != skill || old.count != count))
+                        return null;
+                    string name = old.name;
+                    if (string.IsNullOrWhiteSpace(name))
+                    {
+                        if (skill > 0)
+                            name = Il2CppYgomGame.Utility.ItemUtil.GetSkillName(skill);
+                        else if (type == 3)
+                        {
+                            var cards = node.GetComponentsInChildren<Il2CppYgomGame.Htjson.CardWidget>(false)
+                                .Where(c => c != null && c.loaded && c.iid.GetCategory().ToString() == "CARD")
+                                .Select(c => c.iid.GetMrk()).Where(id => id > 0).Distinct().ToArray();
+                            int card = cards.Length == 1 ? cards[0] : 0;
+                            if (cards.Length == 0 && data.TryGetValue("%itemid%", out var rawItem))
+                            {
+                                try
+                                {
+                                    var iid = new Il2CppYgomGame.Utility.ItemUtil.ItemID(rawItem);
+                                    if (!iid.IsError() && iid.GetCategory().ToString() == "CARD") card = iid.GetMrk();
+                                }
+                                catch { }
+                                if (card <= 0)
+                                    card = HomeRewardCardPolicy.Resolve(node.GetComponentsInChildren<Image>(false)
+                                        .Where(i => i != null && string.IsNullOrEmpty(i.sprite?.name) && i.mainTexture != null)
+                                        .Select(i => i.mainTexture.name));
+                            }
+                            if (card > 0) name = CardFormatter.GetName(card);
+                        }
+                        else
+                            name = Il2CppYgomGame.Utility.ItemUtil.GetName(item);
+                    }
+                    name = LabelExtractor.StripRichText(name);
+                    if (name == Loc.Get("duel_unknown_card") || name == Loc.Get("shop_unknown_item")) name = null;
+                    rows[path] = (type, item, skill, count, name);
+                }
+                catch (Exception ex) { diagnostics = ex.Message; }
+            }
+            if (rows.Count != 1) return null;
+            var row = rows.Values.Single();
+            diagnostics = $"level={level}; type={row.type}; item={row.item}; skill={row.skill}; count={row.count}; name={row.name}";
+            return string.IsNullOrWhiteSpace(row.name) ? null : $"{row.name} ×{row.count}";
+        }
+
+        private static string ReadLevelUpReward(GameObject result, out string diagnostics)
+        {
+            diagnostics = "received-item overlay not found";
+            var overlay = FindLevelUpRewardOverlay(result);
+            if (overlay == null) return null;
+
+            // ItemA#### is the game's actual item icon ID, not a guess based
+            // on character, level, or which milestone icon was highlighted.
+            var assets = overlay.GetComponentsInChildren<Image>(false)
+                .Where(i => i != null && i.isActiveAndEnabled)
+                .Select(i => i.overrideSprite?.name ?? i.sprite?.name)
+                .Concat(overlay.GetComponentsInChildren<RawImage>(false)
+                    .Where(i => i != null && i.isActiveAndEnabled).Select(i => i.texture?.name))
+                .Where(n => !string.IsNullOrEmpty(n)).Distinct().ToArray();
+            var ids = assets.Select(GateCostPolicy.ItemId).Where(i => i.HasValue).Distinct().ToArray();
+            var labels = overlay.GetComponentsInChildren<Text>(false)
+                .Where(t => t != null && t.isActiveAndEnabled)
+                .Select(t => LabelExtractor.StripRichText(t.text)).ToArray();
+            int? count = ResultLevelUpRewardSpeech.UniqueQuantity(labels);
+            diagnostics = $"overlay={overlay.name}; assets={string.Join(",", assets.Take(20))}; count={count}";
+            if (ids.Length == 1 && count.HasValue)
+            {
+                string name = LabelExtractor.StripRichText(Il2CppYgomGame.Utility.ItemUtil.GetName(ids[0].Value));
+                if (!string.IsNullOrWhiteSpace(name)) return $"{name} ×{count.Value}";
+            }
+            if (ids.Length != 0) return null;
+            var cards = overlay.GetComponentsInChildren<Il2CppYgomGame.Htjson.CardWidget>(false)
+                .Where(c => c != null && c.loaded && c.iid.GetCategory().ToString() == "CARD")
+                .Select(c => c.iid.GetMrk()).Where(id => id > 0).Distinct().ToArray();
+            if (cards.Length != 1) return null;
+            string card = CardFormatter.GetName(cards[0]);
+            if (string.IsNullOrWhiteSpace(card) || card == Loc.Get("duel_unknown_card")) return null;
+            return count.HasValue ? $"{card} ×{count.Value}" : card;
+        }
         private void PollResultPage()
         {
             if (Time.unscaledTime < _resultPollAt || GameStateTracker.CurrentScreen == GameScreen.Dialog) return;
             _resultPollAt = Time.unscaledTime + 0.25f;
             try
             {
-                string text = ReadResultPageText(_screenRoot);
-                // NEXT may activate after the score finishes animating without
-                // changing any body text. Keep its availability in the signature.
+                string text = ReadResultPageText(_screenRoot, out string experience, out bool levelUpTransition, out int levelUpLevel, out bool bareMultiplierBanner);
+                // This scan filters out non-interactable native controls. Do not
+                // let an idle XP counter (while Next is disabled) count as final.
                 ScanResultScreen(_screenRoot);
+                float now = Time.unscaledTime;
+                bool ready = !levelUpTransition && _items.Any(i => ResultExperienceAnnouncement.IsReadyButton(i.Label));
+                bool speakExperience = _resultExperienceSpeech.Observe(experience, ready, now);
+                if (levelUpTransition)
+                {
+                    string diagnostics = "";
+                    string reward = null;
+                    if (_resultLevelUpSpoken == null)
+                    {
+                        try
+                        {
+                            reward = ReadBoundLevelUpReward(_screenRoot, levelUpLevel, out diagnostics);
+                            if (reward == null)
+                            {
+                                reward = ReadLevelUpReward(_screenRoot, out string overlayDiagnostics);
+                                diagnostics += "; " + overlayDiagnostics;
+                            }
+                        }
+                        catch (Exception ex) { diagnostics = ex.Message; }
+                    }
+                    string levelUp = _resultLevelUpRewardSpeech.Observe(true, now, reward,
+                        Loc.Get("result_level_up_escape"));
+                    if (levelUp != null)
+                    {
+                        _resultSpeech.Reset();
+                        _lastReadText = _resultLevelUpSpoken = levelUp;
+                        ScreenReader.Say(levelUp);
+                        DebugLogger.Log(LogCategory.Handler, "ResultLevelUp", diagnostics);
+                    }
+                    return;
+                }
+                _resultLevelUpRewardSpeech.Observe(false, now, null, null);
+                if (_resultLevelUpSpoken != null && _lastReadText == _resultLevelUpSpoken)
+                    _lastReadText = "";
+                _resultLevelUpSpoken = null;
+
                 string signature = text + "|buttons:" + string.Join("|", _items.Select(i => i.Label));
-                if (!_resultSpeech.Observe(signature, Time.unscaledTime) || string.IsNullOrEmpty(text)) return;
-                _focusIndex = 0;
-                _lastReadText = text;
-                ScreenReader.Say(text);
-                if (_items.Count > 0)
-                    ScreenReader.SayQueued(Loc.Get("screen_buttons", _items.Count) + ". " + _items[0].Label);
-                DebugLogger.Log(LogCategory.Handler, "ScreenBtn", $"Result page stable: {text}; buttons={_items.Count}");
+                bool hasExperience = !string.IsNullOrEmpty(experience);
+                bool speakBody = !bareMultiplierBanner && _resultSpeech.Observe(signature, now)
+                    && (!string.IsNullOrEmpty(text) || (!hasExperience && _items.Count > 0));
+                if (!speakBody && !speakExperience) return;
+
+                string finalExperience = hasExperience ? _resultExperienceSpeech.Spoken : null;
+                _lastReadText = ResultPagePolicy.JoinSpeech(finalExperience, text, null, null);
+                if (speakBody) _focusIndex = 0;
+                string speech = ResultPagePolicy.JoinSpeech(speakExperience ? finalExperience : null,
+                    speakBody ? text : null,
+                    _items.Count > 0 ? _items[0].Label : null,
+                    _items.Count > 1 ? Loc.Get("screen_buttons", _items.Count) : null);
+                // One utterance: NVDA must not replace the rewards with a
+                // separately submitted control count. A lone Next needs no count.
+                ScreenReader.Say(speech);
+                DebugLogger.Log(LogCategory.Handler, "ScreenBtn",
+                    $"Result page stable: {speech}; buttons={_items.Count}; final experience={speakExperience}");
             }
             catch (Exception ex)
             {
@@ -2085,6 +2302,8 @@ namespace DuelLinksAccess
                 var mapObjects = UnityEngine.Object.FindObjectsOfType<
                     Il2CppYgomGame.Single.MapObjectBase>();
                 if (mapObjects == null) return;
+                bool hasUsableShopFooter = _items.Any(i => i.Type == ItemType.Button
+                    && HomeHandler.CanHideShopBuilding(i.Go));
 
                 foreach (var mapObj in mapObjects)
                 {
@@ -2157,6 +2376,11 @@ namespace DuelLinksAccess
                         var school = mapObj.TryCast<Il2CppYgomGame.Single.SchoolObject>();
                         if (school != null)
                             typeName = Loc.Get("map_school");
+                        if (mapObj.TryCast<Il2CppYgomGame.Single.ShopObject>() != null)
+                        {
+                            if (hasUsableShopFooter) continue;
+                            typeName = Loc.Get("home_shop");
+                        }
                     }
                     catch { }
 
@@ -2320,10 +2544,18 @@ namespace DuelLinksAccess
                 && EncounterDuelMenuPolicy.IsNamedDeck(item.Go.name, item.Label));
             _items.RemoveAll(item => item.Type == ItemType.Button && item.Go != null
                 && EncounterDuelMenuPolicy.Omit(screen, item.Go.name, item.Label, hasNamedDeck));
+            bool hasButton(string name) => _items.Any(i => i.Type == ItemType.Button
+                && i.Go != null && i.Go.name == name && i.Go.transform.IsChildOf(_screenRoot.transform));
+            int unnamed = _items.Count(i => i.Type == ItemType.Button && i.Go != null
+                && i.Go.name == "YgomButton" && i.Label == "Button"
+                && i.Go.transform.IsChildOf(_screenRoot.transform));
+            bool duel = hasButton("DuelButton"), auto = hasButton("AutoDuelButton");
             foreach (var item in _items)
             {
                 if (item.Type != ItemType.Button || item.Go == null) continue;
-                string key = EncounterDuelMenuPolicy.ButtonKey(screen, item.Go.name, item.Label);
+                string key = StyleMissionPolicy.IsEntrance(screen, item.Go.name, item.Label,
+                    item.Go.transform.IsChildOf(_screenRoot.transform), duel, auto, hasNamedDeck, unnamed)
+                    ? "style_mission_title" : EncounterDuelMenuPolicy.ButtonKey(screen, item.Go.name, item.Label);
                 if (key != null) item.Label = Loc.Get(key);
             }
         }
@@ -2348,6 +2580,9 @@ namespace DuelLinksAccess
                     var go = selectable.gameObject;
                     if (go == null || !go.activeInHierarchy) continue;
                     if (processed.Contains(go)) continue;
+                    // Native activity nodes are rebuilt once by the scoped map reader;
+                    // avoid expensive label extraction of every decorative child.
+                    if (DominationMapPolicy.Page(_screenRoot?.name) && DominationAreaOwner(go) != null) continue;
 
                     // Arena deck details are a separate panel. Only explicit
                     // native navigation controls belong to the header scan.
@@ -3011,6 +3246,9 @@ namespace DuelLinksAccess
         private void ProcessInput()
         {
             if (HandleCapsuleInput()) return;
+            if (HandleShopLineupSearch()) return;
+            PollRoomSearch();
+            PollRoomMain();
             PollGiftBox();
             PollKcReport();
             if (HandleEventGachaAnimation()) return;
@@ -3049,6 +3287,14 @@ namespace DuelLinksAccess
             if (_focusIndex >= 0 && _focusIndex < _items.Count && _items[_focusIndex].ReadDetails != null
                 && InputManager.TryConsumeKeyDown(KeyCode.V))
             { _items[_focusIndex].ReadDetails(); return; }
+
+            if (InputManager.TryConsumeListBoundary(_items.Count, out int boundaryIndex))
+            {
+                _rouletteFollowControl = false;
+                _focusIndex = boundaryIndex;
+                AnnounceCurrentItem();
+                return;
+            }
 
             if (InputManager.TryConsumeKeyDownOrRepeat(KeyCode.UpArrow))
             {
@@ -3219,6 +3465,9 @@ namespace DuelLinksAccess
             int pos = _focusIndex + 1;
             if (_screenRoot != null && _screenRoot.name == "PvpMainMenu") RevealArenaItem(item.Go);
             if (_screenRoot?.name == "DeckSelect") RevealDeckSelection(item.Go);
+            if (item.RoomKey?.StartsWith("domination:map-select:", StringComparison.Ordinal) == true)
+                RevealArenaItem(item.Go);
+            if (_screenRoot == _roomSearchRoot || _screenRoot == _roomMainRoot) RevealArenaItem(item.Go);
             int total = _items.Count;
 
             string msg;
@@ -3372,6 +3621,7 @@ namespace DuelLinksAccess
             }
 
             var item = _items[_focusIndex];
+            if (!ShopLineupAllowsActivation(item)) return;
             if (item.Type == ItemType.Information)
             {
                 if (item.ReadDetails != null) { item.ReadDetails(); return; }
@@ -3712,6 +3962,7 @@ namespace DuelLinksAccess
                     }
                 }
 
+                if (handled && ScheduleSkillExchangeFilterRefresh(item.Go)) return;
                 if (handled)
                     ScreenReader.Say(item.Label);
                 else

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using UnityEngine;
 using UnityEngine.UI;
@@ -69,6 +69,11 @@ namespace DuelLinksAccess
             {
                 _announced = _caption.GetInstanceID();
                 ScreenReader.Say(Loc.Get("daily_reward_continue"));
+            }
+            if (InputManager.TryConsumeListBoundary(1, out _))
+            {
+                ScreenReader.Say(Loc.Get("daily_reward_continue"));
+                return true;
             }
             bool activate = InputManager.TryConsumeKeyDown(KeyCode.Return)
                 || InputManager.TryConsumeKeyDown(KeyCode.KeypadEnter)

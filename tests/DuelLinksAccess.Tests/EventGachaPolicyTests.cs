@@ -10,6 +10,23 @@ public class EventGachaPolicyTests
     public void SingleReceiptOmittedCounterIsNotZeroRewards(int rows, long copies, bool expected)
         => Assert.Equal(expected, EventGachaPolicy.IsSingleQuantityReceipt(rows, copies));
     [Theory]
+    [InlineData(1, 0, 1)]
+    [InlineData(1, 1, 1)]
+    [InlineData(1, 4, 4)]
+    [InlineData(3, 2, 2)]
+    [InlineData(3, 0, null)]
+    [InlineData(1, null, null)]
+    [InlineData(1, -1, null)]
+    public void CardQuantityUsesNativeMultiplicity(int rows, int? native, int? expected)
+        => Assert.Equal(expected, EventGachaPolicy.ReceivedCardCopies(rows, native));
+    [Theory]
+    [InlineData("0", "0", 0)]
+    [InlineData("3", null, 3)]
+    [InlineData("1", "4", null)]
+    [InlineData("2683551735520", "-1", null)]
+    public void BoundReceiptMultiplicityRejectsConflictsAndNonCounts(string a, string b, int? expected)
+        => Assert.Equal(expected, EventGachaPolicy.BoundReceiptMultiplicity(new[] {a, b}));
+    [Theory]
     [InlineData(true, true, false, false, true)]
     [InlineData(false, true, false, false, false)]
     [InlineData(true, false, false, false, false)]

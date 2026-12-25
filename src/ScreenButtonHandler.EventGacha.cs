@@ -116,7 +116,7 @@ namespace DuelLinksAccess
             string amount = "UNKNOWN";
             foreach (var image in root.GetComponentsInChildren<Image>(false))
             {
-                if (image.sprite?.name != "ItemA0135") continue;
+                if (!EventGachaPolicy.IsBalanceSprite(image.sprite?.name)) continue;
                 var current = image.transform.parent;
                 for (int depth = 0; depth < 3 && current != null && current != root.transform; depth++, current = current.parent)
                 {

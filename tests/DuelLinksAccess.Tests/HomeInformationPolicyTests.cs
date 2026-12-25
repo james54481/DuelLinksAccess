@@ -12,6 +12,17 @@ public class HomeInformationPolicyTests
     [InlineData("file://Temp/Event/Ev0196/Images/#/GUI_T_Banner2", "home_information_duelist_road_lottery")]
     [InlineData("file://Temp/Event/Ev0198/Images/#/GUI_T_Banner2", null)]
     [InlineData("file://Special/Images/#/Campaign999_Banner1", null)]
+    [InlineData("file://Special/Images/#/CharaLvUp_SEVENS", "home_information_sevens_level_cap")]
+    [InlineData("file://Other/Images/#/CharaLvUp_SEVENS", null)]
+    [InlineData("file://Special/Images/#/CharaLvUp_UNKNOWN", null)]
+    [InlineData("file://Event/Ev0203/Images/#/GUI_T_Banner", "home_information_rafael_unlock")]
+    [InlineData("file://Special/Images/#/Campaign146_Banner1", "home_information_anniversary_eve")]
+    [InlineData("file://Special/Images/#/Campaign148_Banner2", "home_information_anniversary_lucky_draw")]
+    [InlineData("file://Special/Images/#/Campaign22_Banner1", "home_information_pick_a_gift")]
+    [InlineData("file://Temp/Event/Ev0194/Images/#/GUI_T_Banner2", "home_information_duel_domination_lottery")]
+    [InlineData("file://Event/Ev0194/Images/#/GUI_T_Banner2", null)]
+    [InlineData("file://Other/Images/#/Campaign148_Banner2", null)]
+    [InlineData("file://Event/Ev0203/Images/#/GUI_T_Banner2", null)]
     public void NewArtworkUsesVerifiedNamesWithoutMatchingOtherEvents(string path, string expected)
         => Assert.Equal(expected, HomeInformationPolicy.BannerKey(path));
     [Fact]

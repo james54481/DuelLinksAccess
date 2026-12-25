@@ -5,6 +5,8 @@ using UnityEngine;
 using UnityEngine.UI;
 using Il2CppYgomSystem.Utility;
 using Il2CppYgomSystem.Htjson;
+using Il2CppYgomGame.Htjson;
+using Il2CppYgomGame.Utility;
 namespace DuelLinksAccess
 {
     public partial class DialogHandler
@@ -58,17 +60,30 @@ namespace DuelLinksAccess
                     scope = parent;
                 }
                 bool cardRow = ClientWork.getStringByJsonPath(path + ".type", "") == "card";
-                long copies = ClientWork.getLongByJsonPath(path + ".num", -1);
                 string name = "UNKNOWN", label;
+                Func<string> liveLabel = null;
                 if (cardRow)
                 {
-                    var card = scope.GetComponentInChildren<Il2CppYgomGame.Htjson.CardWidget>(false);
-                    if (card != null && card.loaded && !ReferenceEquals(card.iid, null) && card.iid.GetCategory().ToString() == "CARD")
-                        name = CardFormatter.GetName(card.iid.GetMrk());
-                    label = Loc.Get("gacha_received_card", name, copies > 0 ? copies.ToString() : "UNKNOWN");
+                    var boundNodes = scope.GetComponentsInChildren<HtjsonNode>(false)
+                        .Where(node => GachaNodeIsReceiptRow(node, path)).ToArray();
+                    // The current native single draw binds %num%=0; the raw
+                    // ClientWork numeric reader does not expose it reliably.
+                    var boundNum = EventGachaPolicy.BoundReceiptMultiplicity(boundNodes.Select(node =>
+                        node.replaceParam.TryGetValue("%num%", out var num) ? num?.ToString() : null));
+                    var copies = EventGachaPolicy.ReceivedCardCopies(receiptRows, boundNum);
+                    var cardButtons = group.Where(entry => entry.Button.gameObject.name == "card")
+                        .Select(entry => entry.Button.gameObject).ToArray();
+                    liveLabel = () =>
+                    {
+                        var cardName = ReadGachaReceiptCardName(scope, cardButtons, boundNodes, path);
+                        return copies.HasValue ? Loc.Get("gacha_received_card", cardName, copies.Value)
+                            : Loc.Get("gacha_received_card_quantity_unknown", cardName);
+                    };
+                    label = liveLabel();
                 }
                 else
                 {
+                    long copies = ClientWork.getLongByJsonPath(path + ".num", -1);
                     // The receipt's item title can live on ButtonSet/Icon,
                     // while its TextArea is an empty detail target.
                     string native = null;
@@ -96,10 +111,57 @@ namespace DuelLinksAccess
                     open = () => { if (!ClickDialogTab(rect)) ScreenReader.Say(Loc.Get("dialog_click_error")); };
                 }
                 rows.Add(new DialogItem { Go = root, SettingsTarget = target != null ? target.gameObject : scope.gameObject,
-                    Type = open != null ? ItemType.Button : ItemType.Information, Label = label, NativeAction = open, ReadDetails = open });
+                    Type = open != null ? ItemType.Button : ItemType.Information, Label = label, LiveLabel = liveLabel, NativeAction = open, ReadDetails = open });
                 DebugLogger.Log(LogCategory.Handler, "GachaReceived", path + ": " + label);
             }
             _items.InsertRange(0, rows);
+        }
+
+        private static bool GachaNodeIsReceiptRow(HtjsonNode node, string path)
+        {
+            var args = node?.replaceParam;
+            return args != null && ((args.TryGetValue("%datapath%", out var data) && data?.ToString() == path)
+                || (args.TryGetValue("%sublooppath%", out var row) && row?.ToString() == path));
+        }
+
+        private static string ReadGachaReceiptCardName(Transform scope, GameObject[] cardButtons,
+            HtjsonNode[] boundNodes, string path)
+        {
+            try
+            {
+                var cards = new List<CardWidget>();
+                foreach (var button in cardButtons)
+                    if (button != null)
+                        foreach (var card in button.GetComponentsInChildren<CardWidget>(false))
+                            cards.Add(card);
+                if (cards.Count == 0 && scope != null)
+                    foreach (var card in scope.GetComponentsInChildren<CardWidget>(false))
+                        cards.Add(card);
+                var ids = cards.Where(card => card != null && card.loaded)
+                    .Select(card => ReceiptCardMrk(card.iid)).Where(id => id > 0).Distinct().ToArray();
+                if (ids.Length == 0)
+                    ids = boundNodes.Where(node => node != null && GachaNodeIsReceiptRow(node, path))
+                        .Select(node => node.replaceParam.TryGetValue("%iid%", out var value) ? ReceiptCardMrk(value) : 0)
+                        .Where(id => id > 0).Distinct().ToArray();
+                if (ids.Length == 1)
+                {
+                    var name = LabelExtractor.StripRichText(CardFormatter.GetName(ids[0]));
+                    if (!LabelExtractor.IsPlaceholderText(name) && !string.IsNullOrWhiteSpace(name)) return name;
+                }
+            }
+            catch (Exception ex)
+            { DebugLogger.Log(LogCategory.Handler, "GachaReceived", $"Card binding unavailable: {ex.Message}"); }
+            return Loc.Get("duel_unknown_card");
+        }
+
+        private static int ReceiptCardMrk(ItemUtil.ItemID iid)
+            => !ReferenceEquals(iid, null) && !iid.IsError() && iid.GetCategory().ToString() == "CARD" ? iid.GetMrk() : 0;
+
+        private static int ReceiptCardMrk(Il2CppSystem.Object raw)
+        {
+            if (ReferenceEquals(raw, null)) return 0;
+            try { return ReceiptCardMrk(new ItemUtil.ItemID(raw)); }
+            catch { return 0; }
         }
 
         private void AddEventGachaRewardList(GameObject root)

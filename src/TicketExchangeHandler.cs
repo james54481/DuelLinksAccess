@@ -126,6 +126,9 @@ namespace DuelLinksAccess
             _initialScanDone = false;
             _initialScanDelay = 1.0f;
             _initialScanAttempts = 0;
+            _ticketDisplayedSignature = null;
+            _ticketListPollAt = 0f;
+            _ticketOperationRefreshAt = 0f;
             _awaitingExchangeResult = false;
             _exchangeDialogSeen = false;
 
@@ -200,12 +203,17 @@ namespace DuelLinksAccess
             string modeName = GetModeName();
             if (_cardIds.Count > 0)
             {
-                ScreenReader.Say(Loc.Get("ticket_entered", _cardIds.Count));
+                ScreenReader.Say(ExchangeListAnnouncement(modeName));
+                _ticketDisplayedSignature = TicketDisplayedSignature();
+                if (TicketBrowseSourcePolicy.IsCurrencyCardExchange(modeName) && SupportsCardListOperations())
+                    ScreenReader.SayQueued(Loc.Get("ticket_currency_operations_hint"));
                 AnnounceCurrentCard(queued: true);
             }
             else
             {
                 ScreenReader.Say(Loc.Get("ticket_no_cards"));
+                if (TicketBrowseSourcePolicy.IsCurrencyCardExchange(modeName) && SupportsCardListOperations())
+                    ScreenReader.SayQueued(Loc.Get("ticket_currency_operations_hint"));
             }
         }
 
@@ -271,7 +279,8 @@ namespace DuelLinksAccess
                 if (_vc == null) return;
 
                 string mode = GetModeName();
-                if (mode == "CardTicket" && _vc.mainChoiceData != null)
+                bool cardTab = mode != "RespectOrb" || _vc.isCardTab;
+                if (TicketBrowseSourcePolicy.UsesDisplayedList(mode, _vc.mainChoiceData != null, cardTab))
                 {
                     var displayed = _vc.mainChoiceData;
                     int count = displayed.GetListNum();
@@ -285,6 +294,9 @@ namespace DuelLinksAccess
                     DebugLogger.Log(LogCategory.Handler, "TicketExchange", $"Loaded {_cardIds.Count} cards from displayed native list; total={_vc.choiceList?.Count}");
                     return; // An empty filtered result must stay empty.
                 }
+                // Do not expose unfiltered or already selected cards if a native
+                // currency exchange catalogue is still being prepared.
+                if (mode == "CardTrader" || TicketBrowseSourcePolicy.IsCurrencyCardExchange(mode)) return;
                 var choices = _vc.choiceList;
                 var exchanges = _vc.exchangeList;
                 var source = TicketBrowseSourcePolicy.Choose(mode, choices?.Count ?? 0, exchanges?.Count ?? 0);
@@ -302,8 +314,6 @@ namespace DuelLinksAccess
                         $"Loaded {_cardIds.Count} cards from {source} mode={mode}; choices={choices?.Count} exchange={exchanges?.Count}");
                     return;
                 }
-                // An empty BoxChip catalogue must not expose pending or consumed selections.
-                if (mode == "BoxChip") return;
                 // IDs alone are readable, but not safe exchange payloads.
                 var ids = _vc.cardExchangeList;
                 if (ids != null)
@@ -327,6 +337,7 @@ namespace DuelLinksAccess
 
         private void ProcessInput()
         {
+            PollTraderMaterials();
             RefreshTicketAfterOperation();
             if (ProcessTicketOperations()) return;
             if (ProcessTicketSelectionInput()) return;
@@ -420,7 +431,7 @@ namespace DuelLinksAccess
             if (InputManager.TryConsumeKeyDown(KeyCode.Tab))
             {
                 _confirmFocused = !_confirmFocused;
-                if (_confirmFocused) ScreenReader.Say(Loc.Get("ticket_confirm_focus"));
+                if (_confirmFocused) { if (!AnnounceTraderMaterials(queued: false, includeHint: true)) ScreenReader.Say(Loc.Get("ticket_confirm_focus")); }
                 else
                 {
                     RefreshCardList();
@@ -506,7 +517,8 @@ namespace DuelLinksAccess
                         ScreenReader.Say(Loc.Get("ticket_selected", name));
                         if (GetModeName() == "CardTicket") ScreenReader.SayQueued(TicketSelectionProgress());
                         MelonLoader.MelonLogger.Msg($"[TicketExchange] Selected mrk={mrk} kirarity={kirarity} name={name}");
-                        bool insufficient = AnnounceOrbCost(queued: true);
+                        if (IsTraderMaterialsMode()) QueueTraderMaterials(mrk, kirarity);
+                        bool insufficient = IsTraderMaterialsMode() || AnnounceOrbCost(queued: true);
                         if (!insufficient) ScreenReader.SayQueued(Loc.Get("ticket_confirm_hint"));
                         DebugLogger.Log(LogCategory.Handler, "TicketExchange",
                             $"Selected card mrk={mrk} kirarity={kirarity} ({name})");
@@ -585,7 +597,7 @@ namespace DuelLinksAccess
                             $"interactable={decideBtn?.interactable == true}) " +
                             $"exchange(present={exchangeBtn != null}, " +
                             $"interactable={exchangeBtn?.interactable == true})");
-                        if (!AnnounceOrbCost(queued: false))
+                        if (!AnnounceTraderMaterials(queued: false) && !AnnounceOrbCost(queued: false))
                             ScreenReader.SayQueued(Loc.Get("ticket_nothing_to_exchange"));
                         break;
                 }
@@ -600,6 +612,14 @@ namespace DuelLinksAccess
             }
         }
 
+        private string ExchangeListAnnouncement(string mode)
+        {
+            if (mode == "CardTrader") return Loc.Get("trader_inventory_entered", _cardIds.Count);
+            string upgradeLabel = TradeExecutionPolicy.TraderUpgradeLabel(mode);
+            return upgradeLabel == null ? Loc.Get("ticket_entered", _cardIds.Count)
+                : Loc.Get("trader_upgrade_list_entered", Loc.Get(upgradeLabel), _cardIds.Count);
+        }
+
         private void AnnounceExchangeInfo()
         {
             try
@@ -609,6 +629,7 @@ namespace DuelLinksAccess
                     AnnounceOrbCost(queued: false);
                     return;
                 }
+                if (AnnounceTraderMaterials(queued: false)) return;
                 // Try to read exchange info text
                 string info = _vc?.cardExchangeInfo;
                 if (!string.IsNullOrEmpty(info))
@@ -625,8 +646,8 @@ namespace DuelLinksAccess
                     return;
                 }
 
-                // Fallback: just announce card count
-                ScreenReader.Say(Loc.Get("ticket_entered", _cardIds.Count));
+                // Fallback: announce the current list, not a ticket exchange for trader upgrades.
+                ScreenReader.Say(ExchangeListAnnouncement(GetModeName()));
             }
             catch (Exception ex)
             {

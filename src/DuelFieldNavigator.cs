@@ -1139,6 +1139,16 @@ namespace DuelLinksAccess
                 bool isMyCard = player == PlayerMe;
                 bool isFieldCard = IsFieldSlotZone(_currentZone);
 
+                if (!isMyCard && !card.IsFaceUp && (isFieldCard || IsSingleSlotZone(_currentZone)))
+                {
+                    string hiddenLabel = Loc.Get(CardSelectionPolicy.FaceDownKey(locate));
+                    if (isEMZ) hiddenLabel = Loc.Get("duel_card_opponent_owned", hiddenLabel);
+                    string hiddenSpeech = verbose ? hiddenLabel
+                        : Loc.Get("duel_card_position", _navIndex + 1, _zoneSlots.Count, hiddenLabel);
+                    if (queued) ScreenReader.SayQueued(hiddenSpeech); else ScreenReader.Say(hiddenSpeech);
+                    return;
+                }
+
                 // EMZ is shared — annotate the name with "opponent's" when the
                 // slot's resolved owner is the opponent, so the user knows whose
                 // card they're on (the zone name itself is neutral).
@@ -2129,13 +2139,7 @@ namespace DuelLinksAccess
             {
                 _awaitingTarget = false;
                 // Return cursor to attacker's position
-                _currentZone = Zone.MyMonster;
-                _currentRow = RowMyMonster;
-                int atkCol = Array.IndexOf(MonsterLocates, _attackerLocate);
-                _currentCol = atkCol >= 0 ? atkCol : 0;
-                _rememberedCol = _currentCol;
-                _navIndex = _currentCol;
-                _inSideZone = false;
+                RestoreAttackerFocus();
                 ScreenReader.Say(Loc.Get("duel_target_cancelled"));
                 return true;
             }
@@ -2172,6 +2176,18 @@ namespace DuelLinksAccess
         /// Confirms the attack by simulating a drag gesture via coroutine:
         /// OnTapDownField on attacker, wait frames, then OnTapUpField on target.
         /// </summary>
+        private void RestoreAttackerFocus()
+        {
+            bool extra = AttackFallbackPolicy.IsExtraMonsterLocate(_attackerLocate);
+            _currentZone = extra ? Zone.ExtraMonster : Zone.MyMonster;
+            _currentRow = extra ? RowExtraMonster : RowMyMonster;
+            int col = Array.IndexOf(extra ? EMZLocates : MonsterLocates, _attackerLocate);
+            _currentCol = col >= 0 ? col : 0;
+            _rememberedCol = _currentCol;
+            _navIndex = _currentCol;
+            _inSideZone = false;
+        }
+
         private void ConfirmTargetSelection(bool directAttack)
         {
             _awaitingTarget = false;
@@ -2182,14 +2198,7 @@ namespace DuelLinksAccess
                 ? _zoneLocates[_navIndex] : 0;
 
             // Return cursor to player's monster zone after attack
-            _currentZone = Zone.MyMonster;
-            _currentRow = RowMyMonster;
-            // Restore to attacker's column
-            int atkCol = Array.IndexOf(MonsterLocates, _attackerLocate);
-            _currentCol = atkCol >= 0 ? atkCol : 0;
-            _rememberedCol = _currentCol;
-            _navIndex = _currentCol;
-            _inSideZone = false;
+            RestoreAttackerFocus();
 
             if (_useDirectCommand)
             {
@@ -2813,6 +2822,16 @@ namespace DuelLinksAccess
                     return;
                 }
 
+                // Respect the native list's face/owner/position metadata even when
+                // cid is zero. A hidden target never proceeds to DB lookup.
+                string hiddenKey = ReadHiddenSelectionKey(emoList, index, itemIdx, uid, mixedId);
+                if (hiddenKey != null)
+                {
+                    ScreenReader.Say(Loc.Get("duel_card_select_item", index + 1,
+                        _emotionalList.Count, Loc.Get(hiddenKey)));
+                    return;
+                }
+
                 // Resolve card DB ID. Field cards (tribute material) store the
                 // runtime uniqueId in mixedId; hand/grave cards often store the
                 // card DB ID directly. Try uniqueId lookup first, then fall back
@@ -2850,6 +2869,8 @@ namespace DuelLinksAccess
                 }
                 if (cardDbId == 0 && cid > 0 && cid < 100000)
                     cardDbId = cid;
+                if (cardDbId == 0)
+                    cardDbId = ReadVisibleSelectionCardId(emoList, index, itemIdx, uid, mixedId);
                 int trustedCardId = cardDbId;
                 // Last resort: mixedId as a direct card DB ID. Real cardDbIds
                 // are typically in the thousands; values < 1000 are almost
@@ -2858,27 +2879,16 @@ namespace DuelLinksAccess
                 if (cardDbId == 0 && mixedId >= 1000 && mixedId < 100000)
                     cardDbId = mixedId;
 
-                // Privacy gate: a selection list (e.g. a targeting effect like
-                // Raigeki Break) can include the opponent's FACE-DOWN Set cards.
-                // The engine still resolves their real cardId, but a sighted
-                // player only sees a card back — reading the name out is
-                // cheating (2026-07-21 log leaked opponent Set "Polymerization"
-                // / "Hallowed Life Barrier"). Hide opponent face-downs.
-                bool hidden = cardDbId > 0 && IsHiddenOpponentCard(uid, mixedId);
                 cardDbId = ResolveObservedListIdentity(emoList, index, uid, mixedId,
-                    cardDbId, trustedCardId, IsHiddenOpponentCard(uid, mixedId));
+                    cardDbId, trustedCardId, false);
 
                 MelonLoader.MelonLogger.Msg(
                     $"[FieldNav] EmoCard[visual={index}, itemIdx={itemIdx}]: " +
-                    $"mixedId={mixedId} uniqueId={uid} cid={cid} resolved={cardDbId} hidden={hidden}");
+                    $"mixedId={mixedId} uniqueId={uid} cid={cid} resolved={cardDbId} hidden=False");
 
-                string info;
-                if (hidden)
-                    info = Loc.Get("duel_face_down_card");
-                else if (cardDbId > 0)
-                    info = verbose ? CardFormatter.FormatVerbose(cardDbId) : CardFormatter.FormatCompact(cardDbId);
-                else
-                    info = Loc.Get("duel_unknown_card");
+                string info = cardDbId > 0
+                    ? (verbose ? CardFormatter.FormatVerbose(cardDbId) : CardFormatter.FormatCompact(cardDbId))
+                    : Loc.Get("duel_unknown_card");
 
                 ScreenReader.Say(Loc.Get("duel_card_select_item",
                     index + 1, _emotionalList.Count, info));
@@ -2914,6 +2924,53 @@ namespace DuelLinksAccess
             }
             catch { }
             return null;
+        }
+
+        /// <summary>
+        /// Use only the card art that the native selection row explicitly shows.
+        /// Never inspect the managed IDs of a face-down row, other rows, or the
+        /// opponent's concealed hand. Require a matching, unambiguous live UID.
+        /// </summary>
+        private static int ReadVisibleSelectionCardId(
+            Il2CppYgomGame.Duel.EmotionalList list, int visualIndex, int itemIndex,
+            int itemUid, int mixedId)
+        {
+            try
+            {
+                if (list.listType != Il2CppYgomGame.Duel.EmotionalList.ListType.Selection
+                    && list.listType != Il2CppYgomGame.Duel.EmotionalList.ListType.NoramlList)
+                    return 0;
+                var visual = list.cardList[visualIndex];
+                if (visual == null || visual.Index != itemIndex
+                    || !visual.gameObject.activeInHierarchy
+                    || !(visual.Face || visual.AlwaysOpen)) return 0;
+                int visualUid = visual.UniqueID;
+                if (ObservedCardIdentityStore.MatchedUid(itemUid, visualUid, mixedId) <= 0)
+                    return 0;
+
+                int found = 0;
+                var managed = visual.m_cardManage;
+                if (managed != null)
+                {
+                    for (int i = 0; i < managed.Length; i++)
+                    {
+                        var entry = managed[i];
+                        int id = CardSelectionPolicy.VisibleSelectionCardId(true, visual.Index,
+                            itemIndex, itemUid, mixedId, visualUid, entry.uniqueId, entry.cardId);
+                        found = CardSelectionPolicy.MergeVisibleSelectionCardId(found, id);
+                    }
+                }
+                // Never disclose ambiguous or mismatched IDs. Report only the
+                // result from the publicly open row to help reproduce PvP issues.
+                DebugLogger.Log(LogCategory.Game, "FieldNav",
+                    $"Public selection row: visual={visualIndex} data={itemIndex} uid={visualUid} entries={managed?.Length ?? 0} resolved={Math.Max(found, 0)}");
+                return Math.Max(found, 0);
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.Log(LogCategory.Game, "FieldNav", $"Public selection read failed: {ex.Message}");
+                return 0;
+            }
         }
 
         private static int ResolveObservedListIdentity(Il2CppYgomGame.Duel.EmotionalList list,
@@ -2959,36 +3016,59 @@ namespace DuelLinksAccess
             return id;
         }
 
-        /// <summary>
-        /// Privacy gate for selection-list reads: true when the card backing an
-        /// EmotionalList item is a FACE-DOWN card owned by the opponent, whose
-        /// name must NOT be revealed. The engine resolves the real cardId even
-        /// for a Set card (rendered face-down, cardId on the hidden cardModel),
-        /// so a targeting list — e.g. Raigeki Break selecting a card on the
-        /// field to destroy — would otherwise read out the opponent's Set
-        /// Spell/Trap by name, which a sighted player can't see (2026-07-21
-        /// log). The player's OWN Set cards are not hidden — they already know
-        /// them. Face detection mirrors DuelState (isMonsterVisible /
-        /// isStatusVisible), erring toward hiding when the flags are unclear.
-        /// </summary>
-        private static bool IsHiddenOpponentCard(int uid, int mixedId)
+        /// <summary>Read only the public native back/position metadata of the selected list row.</summary>
+        private static string ReadHiddenSelectionKey(Il2CppYgomGame.Duel.EmotionalList list,
+            int visualIndex, int itemIndex, int uid, int mixedId)
         {
+            int nativePlayer = -1, nativePosition = -1, rootPlayer = -1, rootPosition = -1;
+            bool? nativeFace = null, listFace = null, rootFace = null;
+            int visualUid = 0;
             try
             {
-                var root = uid > 0 ? FindCardRootByUniqueId(uid) : null;
-                if (root == null && mixedId > 0) root = FindCardRootByUniqueId(mixedId);
-                if (root == null) return false;
-
-                int team = -1;
-                try { team = root.toLocator?.cardPlace?.team ?? -1; } catch { }
-                if (team < 0) return false;          // unknown owner — leave as-is
-                if (team == PlayerMe) return false;  // own card — user knows it
-
-                bool faceUp = false;
-                try { faceUp = root.isMonsterVisible || root.isStatusVisible; } catch { }
-                return !faceUp;
+                var item = list.itemList[itemIndex];
+                var status = item.status;
+                nativePlayer = status.Player;
+                nativePosition = status.Position;
+                nativeFace = status.Face;
             }
-            catch { return false; }
+            catch { }
+            try
+            {
+                var visual = list.cardList[visualIndex];
+                if (visual != null && visual.Index == itemIndex)
+                {
+                    listFace = visual.Face || visual.AlwaysOpen;
+                    visualUid = visual.UniqueID;
+                }
+            }
+            catch { }
+            try
+            {
+                // Only the native uid, or a mixed id independently matched to
+                // the rendered card uid, can identify a field root.
+                int matched = uid > 0 ? uid
+                    : ObservedCardIdentityStore.MatchedUid(uid, visualUid, mixedId);
+                var root = FindCardRootByUniqueId(matched);
+                var place = root?.toLocator?.cardPlace;
+                if (place != null)
+                {
+                    rootPlayer = place.team;
+                    rootPosition = place.position;
+                    if (CardSelectionPolicy.MonsterPosition(rootPosition))
+                        rootFace = root.isMonsterVisible;
+                    else if (CardSelectionPolicy.SpellPosition(rootPosition))
+                        rootFace = root.isStatusVisible;
+                }
+            }
+            catch { }
+            bool localActivation = list.listType == Il2CppYgomGame.Duel.EmotionalList.ListType.Timing
+                || list.listType == Il2CppYgomGame.Duel.EmotionalList.ListType.Chain;
+            string key = CardSelectionPolicy.HiddenLabelKey(PlayerMe, nativePlayer, nativePosition,
+                nativeFace, listFace, localActivation, rootPlayer, rootPosition, rootFace);
+            if (key != null)
+                DebugLogger.Log(LogCategory.Game, "FieldNav",
+                    $"Native hidden list row: index={visualIndex}, position={nativePosition}, face={nativeFace}, visualFace={listFace}, label={key}");
+            return key;
         }
 
         /// <summary>
@@ -3345,6 +3425,10 @@ namespace DuelLinksAccess
                 try { uid = item.uniqueId; } catch { }
                 try { cid = item.cid; } catch { }
 
+                string hiddenKey = IsOwnExtraList(emoList) ? null
+                    : ReadHiddenSelectionKey(emoList, index, itemIdx, uid, mixedId);
+                if (hiddenKey != null) return Loc.Get(hiddenKey);
+
                 int cardDbId = cid > 0 && cid < 100000 ? cid : 0;
                 if (cardDbId == 0 && uid > 0 && !DuelState.IsEngineHollow)
                 {
@@ -3365,15 +3449,14 @@ namespace DuelLinksAccess
                     }
                 }
                 if (cardDbId == 0 && cid > 0 && cid < 100000) cardDbId = cid;
+                if (cardDbId == 0)
+                    cardDbId = ReadVisibleSelectionCardId(emoList, index, itemIdx, uid, mixedId);
                 int trustedCardId = cardDbId;
                 if (cardDbId == 0 && mixedId >= 1000 && mixedId < 100000) cardDbId = mixedId;
                 cardDbId = ResolveObservedListIdentity(emoList, index, uid, mixedId,
-                    cardDbId, trustedCardId, IsHiddenOpponentCard(uid, mixedId));
+                    cardDbId, trustedCardId, false);
 
-                if (cardDbId > 0)
-                    return IsHiddenOpponentCard(uid, mixedId)
-                        ? Loc.Get("duel_face_down_card")
-                        : CardFormatter.GetName(cardDbId);
+                if (cardDbId > 0) return CardFormatter.GetName(cardDbId);
             }
             catch { }
             return Loc.Get("duel_unknown_card");
@@ -4148,7 +4231,7 @@ namespace DuelLinksAccess
             // james54481, 2026-10-23: native commands take precedence. A
             // target mask alone is not permission to attack (it remains set
             // in Main Phase and on defense-position monsters).
-            if (_currentZone == Zone.MyMonster && DuelState.IsEngineHollow)
+            if (CanRetrySelectedMonster() && DuelState.IsEngineHollow)
             {
                 var snap = DuelState.GetFieldCard(player, locate, slotIndex);
                 bool battle = client.worker2d != null && client.worker2d.curInputType
@@ -4156,7 +4239,13 @@ namespace DuelLinksAccess
                 int mask = 0;
                 try { mask = Il2CppYgomGame.Duel.Engine.DLL_DuelGetAttackTargetMask(player, locate); }
                 catch { }
-                if (AttackFallbackPolicy.CanOfferAttack(battle, snap?.IsFaceUp,
+                bool sameCard = requestedCard.HasValue && snap.HasValue
+                    && requestedCard.Value.UniqueId > 0
+                    && requestedCard.Value.UniqueId == snap.Value.UniqueId
+                    && requestedCard.Value.CardDbId == snap.Value.CardDbId;
+                if (Main.DebugMode)
+                    MelonLogger.Msg($"[FieldNav][AttackDiag] fallback zone={requestedZone} loc={locate} sameCard={sameCard} battle={battle} faceUp={snap?.IsFaceUp} attackPosition={snap?.IsAttack} targetMask=0x{mask:X}");
+                if (sameCard && AttackFallbackPolicy.CanOfferAttack(battle, snap?.IsFaceUp,
                     snap?.IsAttack, mask))
                 {
                     DebugLogger.Log(LogCategory.Game, "FieldNav", "Native popup unavailable; using verified battle attack fallback");

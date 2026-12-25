@@ -323,6 +323,13 @@ namespace DuelLinksAccess
 
             if (_items.Count == 0) return;
 
+            if (InputManager.TryConsumeListBoundary(_items.Count, out int boundaryIndex))
+            {
+                _focusIndex = boundaryIndex;
+                AnnounceCurrentItem();
+                return;
+            }
+
             var item = _items[_focusIndex];
 
             if (InputManager.TryConsumeKeyDown(KeyCode.UpArrow))
@@ -539,12 +546,23 @@ namespace DuelLinksAccess
                 view.OnGateButton();
             });
 
+            int arenaEntryIndex = _items.Count;
             AddButton(view.gameObject,
                 "Layer4/SingleFooter/AreaButtons/Colosseum/YgomButton",
                 "Colosseum", Loc.Get("home_colosseum"));
-            AddButton(view.gameObject,
-                "Layer4/SingleFooter/AreaButtons/Shop/YgomButton",
+            if (_items.Count > arenaEntryIndex)
+                HideDuplicateDuelCenter(_items[arenaEntryIndex].Go);
+            int shopEntryIndex = _items.Count;
+            AddButton(view.gameObject, ShopEntrancePolicy.FooterPath,
                 "Shop", Loc.Get("home_shop"));
+            if (_items.Count > shopEntryIndex && CanHideShopBuilding(_items[shopEntryIndex].Go))
+            {
+                // Suppress only the typed shop building in our keyboard list.
+                // The game's map building and actual trader remain untouched.
+                int removed = _items.RemoveAll(i => i.Go != null && i.Go.GetComponent<ShopObject>() != null);
+                if (removed > 0)
+                    DebugLogger.Log(LogCategory.Handler, "Home", $"Removed {removed} duplicate shop building entries; kept Shop footer");
+            }
             AddButton(view.gameObject,
                 "Layer4/SingleFooter/AreaButtons/Labo/YgomButton",
                 "Labo", Loc.Get("home_labo"));
@@ -880,6 +898,61 @@ namespace DuelLinksAccess
                 DebugLogger.Log(LogCategory.Handler, "Home",
                     $"OpenSeriesChangePanel: OnOpenSeriesChangePanel() threw {ex.Message}");
             }
+        }
+
+        // Native mouse verification (2026-12-05): the DuelCenter building
+        // and Colosseum footer both open PvpMainMenu. Keep one destination
+        // in the curated list without hiding or disabling the native building.
+        private void HideDuplicateDuelCenter(GameObject arenaButton)
+        {
+            if (arenaButton == null || !arenaButton.activeInHierarchy) return;
+            var button = arenaButton.GetComponent<Button>();
+            if (button == null || !button.IsInteractable()) return;
+            try
+            {
+                // Preserve tutorial-observed click targets. The building remains
+                // available if the footer is absent/disabled or a guide is active.
+                var managers = Il2CppYgomSystem.UI.ViewControllerManager.namedManager;
+                if (managers == null || GameStateTracker.TryFindArrowAcrossManagers(
+                    managers, out _, out _, out _)) return;
+                int removed = _items.RemoveAll(item => item.Go != null
+                    && item.Go.GetComponent<DuelCenterObject>() != null);
+                if (removed > 0)
+                    DebugLogger.Log(LogCategory.Handler, "Home",
+                        $"Removed {removed} duplicate DuelCenter entries; kept Colosseum footer");
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.Log(LogCategory.Handler, "Home", $"DuelCenter dedupe skipped: {ex.Message}");
+            }
+        }
+
+        internal static bool CanHideShopBuilding(GameObject footer)
+        {
+            try
+            {
+                if (footer == null || !footer.activeInHierarchy) return false;
+                var button = footer.GetComponent<Button>();
+                if (button == null || !button.IsInteractable()) return false;
+
+                // Read only the exact footer path suffix; a similarly named shop
+                // button on another surface should not hide the map fallback.
+                var transform = footer.transform;
+                string path = transform.name;
+                for (int i = 0; i < 4; i++)
+                {
+                    transform = transform.parent;
+                    if (transform == null) return false;
+                    path = transform.name + "/" + path;
+                }
+
+                var managers = ViewControllerManager.namedManager;
+                // Preserve possible tutorial targets and the only working
+                // building entry when the footer or tutorial state is unknown.
+                return ShopEntrancePolicy.HideBuilding(path, managers != null
+                    && !GameStateTracker.TryFindArrowAcrossManagers(managers, out _, out _, out _));
+            }
+            catch { return false; }
         }
 
         private void AddMapObjectItems()
@@ -1552,7 +1625,7 @@ namespace DuelLinksAccess
             {
                 "GateTouchObject"      => Loc.Get("home_gate"),
                 "GateTouchObjectDSOD"  => Loc.Get("home_gate"),
-                "ShopObject"           => Loc.Get("map_card_trader"),
+                "ShopObject"           => Loc.Get("home_shop"),
                 "SchoolObject"         => Loc.Get("map_school"),
                 "DuelCenterObject"     => Loc.Get("home_duel_center"),
                 "CardPortalObject"     => Loc.Get("map_card_portal"),

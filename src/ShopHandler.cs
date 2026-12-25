@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using MelonLoader;
 using UnityEngine;
 using UnityEngine.UI;
@@ -38,9 +39,14 @@ namespace DuelLinksAccess
 
         private Category _currentCategory = Category.Cards;
         private int _focusIndex;
+        private string _productQuery = "";
         private readonly List<PurchaseButton> _purchaseActions = new();
         private int _purchaseActionIndex;
         private bool _purchaseActionMode;
+        private string _announcedPurchaseLabel;
+        private MerchViewContentItem _purchaseOwner;
+        private GameObject _purchaseRoot;
+        private bool _purchaseUsesBoxView;
 
         // Cached item list for current category
         private readonly List<MerchViewContentItem> _currentItems = new();
@@ -92,7 +98,7 @@ namespace DuelLinksAccess
             }
 
             string goName = vc.gameObject?.name ?? "";
-            if (!_wasActive || goName != _lastVcGoName)
+            if (!_wasActive || vc != _vc || goName != _lastVcGoName)
             {
                 Activate(vc, goName);
             }
@@ -120,6 +126,7 @@ namespace DuelLinksAccess
             _wasActive = true;
             IsActive = true;
             _focusIndex = 0;
+            _productQuery = "";
             _purchaseActionMode = false;
             _purchaseActions.Clear();
             _initialScanDone = false;
@@ -158,7 +165,9 @@ namespace DuelLinksAccess
 
             if (_availableCategories.Count > 0)
             {
-                ScreenReader.Say(Loc.Get("shop_entered", balanceText, categoryName, itemCount));
+                string intro = Loc.Get("shop_entered", balanceText, categoryName, itemCount);
+                // Product entry says the shortcut before item speech can interrupt it.
+                ScreenReader.Say(itemCount > 0 ? Loc.Get("shop_purchase_entry_hint") + " " + intro : intro);
             }
             else
             {
@@ -469,6 +478,21 @@ namespace DuelLinksAccess
                 OpenPurchaseActions();
                 return;
             }
+            if (InputManager.TryConsumeKeyDown(KeyCode.M))
+            {
+                bool next = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+                if (next) FindProduct(true);
+                else
+                {
+                    var owner = _vc;
+                    var category = _currentCategory;
+                    AccessibleTextEditor.OpenShopSearch(_productQuery,
+                        () => GameStateTracker.CurrentScreen == GameScreen.Shop
+                            && owner != null && TryGetShopVC() == owner && _currentCategory == category,
+                        query => { _productQuery = query; FindProduct(false); });
+                }
+                return;
+            }
             // Tab / Shift+Tab — switch category
             if (InputManager.TryConsumeKeyDown(KeyCode.Tab))
             {
@@ -578,13 +602,74 @@ namespace DuelLinksAccess
 
         #region Navigation
 
-        private void OpenPurchaseActions()
+        private void FindProduct(bool next)
         {
+            if (string.IsNullOrWhiteSpace(_productQuery))
+            {
+                ScreenReader.Say(Loc.Get("shop_search_empty"));
+                return;
+            }
+
+            var focused = _focusIndex >= 0 && _focusIndex < _currentItems.Count ? _currentItems[_focusIndex] : null;
+            RefreshCurrentItems();
+            int current = focused == null ? -1 : _currentItems.FindIndex(i => i == focused);
+            _focusIndex = current >= 0 ? current : 0;
+            int found = ShopSearchPolicy.Find(_currentItems.Count, current, next, _productQuery,
+                i => ProductName(_currentItems[i]));
+            if (found < 0) ScreenReader.Say(Loc.Get("shop_search_not_found", _productQuery));
+            else { _focusIndex = found; AnnounceCurrentItem(); }
+        }
+
+        private string ProductName(MerchViewContentItem item)
+        {
+            try
+            {
+                if (item == null) return null;
+                string eventName = GetEventPotion(item, out _);
+                if (eventName != null) return eventName;
+                if (!item.isReady) return null;
+                var pack = item.TryCast<ArtItem>();
+                if (pack != null) return GetArtItemName(pack);
+                var bundle = item.TryCast<BundleLineupItem>();
+                if (bundle != null) return SafeReadText(bundle.titleLabel);
+                var trainer = item.TryCast<Trainer2Item>();
+                if (trainer != null) return SafeReadText(trainer.titleLabel);
+                var standard = item.TryCast<StandardItem>();
+                return standard == null ? ExtractItemTextFallback(item) : SafeReadText(standard.titleLabel);
+            }
+            catch { return null; }
+        }
+
+        private void OpenPurchaseActions(bool announceInstructions = true)
+        {
+            _purchaseActionMode = false;
             _purchaseActions.Clear();
             if (_focusIndex < 0 || _focusIndex >= _currentItems.Count) return;
             var item = _currentItems[_focusIndex];
             if (item == null) return;
-            _purchaseActions.AddRange(PurchaseAccessibility.Find(item.gameObject));
+            _purchaseOwner = item;
+            _purchaseRoot = item.gameObject;
+            _purchaseUsesBoxView = false;
+            _purchaseActions.AddRange(PurchaseAccessibility.Find(_purchaseRoot));
+
+            // A single native box page can place its purchase controls on a
+            // sibling content panel, not inside the focused box header.
+            // Never search the entire controller or adjacent products.
+            var boxRoot = GetSingleBoxPurchaseRoot(item);
+            if (boxRoot != null)
+            {
+                var boxActions = PurchaseAccessibility.Find(boxRoot);
+                DebugLogger.Log(LogCategory.Handler, "Shop",
+                    $"Box purchase scan: item={_purchaseActions.Count}, view={boxActions.Count}");
+                if (boxActions.Count > _purchaseActions.Count)
+                {
+                    _purchaseActions.Clear();
+                    _purchaseActions.AddRange(boxActions);
+                    _purchaseRoot = boxRoot;
+                    _purchaseUsesBoxView = true;
+                }
+            }
+
             if (_purchaseActions.Count == 0)
             {
                 ScreenReader.Say(Loc.Get("ui_shop_no_actions"));
@@ -592,14 +677,48 @@ namespace DuelLinksAccess
             }
             _purchaseActionMode = true;
             _purchaseActionIndex = 0;
-            AnnouncePurchaseAction();
+            AnnouncePurchaseAction(announceInstructions);
         }
 
-        private void AnnouncePurchaseAction()
+        private GameObject GetSingleBoxPurchaseRoot(MerchViewContentItem owner)
+        {
+            if (_currentCategory != Category.Cards || owner == null || owner.TryCast<ArtItemBox>() == null)
+                return null;
+            var view = GetActiveMerchView();
+            if (view == null || !view.gameObject.activeInHierarchy || !owner.transform.IsChildOf(view.transform))
+                return null;
+            var items = view.contentItems;
+            if (items == null) return null;
+            int boxCount = 0;
+            for (int i = 0; i < items.Count; i++)
+            {
+                var other = items[i];
+                if (other == null || !other.gameObject.activeInHierarchy) continue;
+                if (other.TryCast<ArtItemBox>() != null)
+                {
+                    if (++boxCount > 1 || other != owner) return null;
+                }
+                else if (other.TryCast<ArtItem>() != null || other.TryCast<StandardItem>() != null
+                    || other.TryCast<BundleLineupItem>() != null || other.TryCast<Trainer2Item>() != null)
+                    return null;
+            }
+            return boxCount == 1 ? view.gameObject : null;
+        }
+
+        private void AnnouncePurchaseAction(bool announceInstructions = false)
         {
             var button = _purchaseActions[_purchaseActionIndex];
-            ScreenReader.Say(Loc.Get("ui_shop_action", _purchaseActionIndex + 1,
-                _purchaseActions.Count, PurchaseAccessibility.Label(button)));
+            _announcedPurchaseLabel = PurchaseOptionLabel(button);
+            string intro = announceInstructions ? Loc.Get("ui_shop_product_action", _purchaseActions.Count) : null;
+            ScreenReader.Say(ShopSearchPolicy.PurchaseAnnouncement(intro, _announcedPurchaseLabel));
+        }
+
+        private string PurchaseOptionLabel(PurchaseButton button)
+        {
+            string price = ExtractPriceFromButton(button);
+            string quantity = SafeReadText(button.Label);
+            string combined = ShopSearchPolicy.JoinPurchaseLabel(quantity, price);
+            return string.IsNullOrWhiteSpace(combined) ? PurchaseAccessibility.Label(button) : combined;
         }
 
         private void ProcessPurchaseActions()
@@ -612,6 +731,13 @@ namespace DuelLinksAccess
                 AnnounceCurrentItem();
                 return;
             }
+            if (InputManager.TryConsumeListBoundary(_purchaseActions.Count, out int boundaryIndex))
+            {
+                _purchaseActionIndex = boundaryIndex;
+                AnnouncePurchaseAction();
+                return;
+            }
+
             if (InputManager.TryConsumeKeyDown(KeyCode.LeftArrow)
                 || InputManager.TryConsumeKeyDown(KeyCode.UpArrow))
             {
@@ -631,10 +757,22 @@ namespace DuelLinksAccess
             {
                 if (_operationCooldown > 0f) return;
                 var button = _purchaseActions[_purchaseActionIndex];
-                if (!PurchaseAccessibility.IsAvailable(button))
+                var item = _focusIndex >= 0 && _focusIndex < _currentItems.Count ? _currentItems[_focusIndex] : null;
+                var liveRoot = _purchaseUsesBoxView ? GetSingleBoxPurchaseRoot(item) : item?.gameObject;
+                if (item == null || item != _purchaseOwner || !item.isReady || !item.gameObject.activeInHierarchy
+                    || liveRoot == null || liveRoot != _purchaseRoot
+                    || !PurchaseAccessibility.IsAvailable(button)
+                    || (button.gameObject != liveRoot && !button.transform.IsChildOf(liveRoot.transform)))
                 {
                     ScreenReader.Say(Loc.Get("ui_action_unavailable"));
                     _purchaseActionMode = false;
+                    return;
+                }
+                // Dynamic price or availability text can change while the menu is open.
+                // Read the updated option first; require a fresh activation.
+                if (!string.Equals(_announcedPurchaseLabel, PurchaseOptionLabel(button), StringComparison.Ordinal))
+                {
+                    AnnouncePurchaseAction();
                     return;
                 }
                 // One native action for the explicitly chosen option.
@@ -644,7 +782,7 @@ namespace DuelLinksAccess
                 return;
             }
             if (InputManager.TryConsumeKeyDown(KeyCode.Tab)) AnnouncePurchaseAction();
-            if (InputManager.TryConsumeKeyDown(KeyCode.Space)) OpenPurchaseActions();
+            if (InputManager.TryConsumeKeyDown(KeyCode.Space)) OpenPurchaseActions(announceInstructions: false);
         }
 
         private void SwitchCategoryNext()
@@ -704,9 +842,8 @@ namespace DuelLinksAccess
         /// <summary>
         /// Activates the current item. Behavior varies by item type:
         /// ArtItem/ArtItemBox → OnClickInfo() to open pack details.
-        /// BundleLineupItem → OnInformation() if available, else first purchase button.
-        /// StandardItem/Trainer2Item → OnPurchase()/OnClickPurchase().
-        /// Fallback → PurchaseButton.OnTouch() or Button.onClick.
+        /// BundleLineupItem → OnInformation().
+        /// Other items open the explicit purchase-options list without activating an item.
         /// </summary>
         private void ActivateCurrentItem()
         {
@@ -740,51 +877,7 @@ namespace DuelLinksAccess
                     return;
                 }
 
-                // Trainer2Item
-                var trainerItem = item.TryCast<Trainer2Item>();
-                if (trainerItem != null)
-                {
-                    trainerItem.OnClickPurchase();
-                    DebugLogger.Log(LogCategory.Handler, "Shop",
-                        $"Called OnClickPurchase on Trainer2Item at index {_focusIndex}");
-                    _operationCooldown = OperationCooldownTime;
-                    return;
-                }
-
-                // StandardItem
-                var standardItem = item.TryCast<StandardItem>();
-                if (standardItem != null)
-                {
-                    standardItem.OnPurchase();
-                    DebugLogger.Log(LogCategory.Handler, "Shop",
-                        $"Called OnPurchase on StandardItem at index {_focusIndex}");
-                    _operationCooldown = OperationCooldownTime;
-                    return;
-                }
-
-                // Fallback: find a PurchaseButton in the item's children
-                var purchaseBtn = item.gameObject.GetComponentInChildren<PurchaseButton>();
-                if (purchaseBtn != null)
-                {
-                    purchaseBtn.OnTouch();
-                    DebugLogger.Log(LogCategory.Handler, "Shop",
-                        $"Called OnTouch on PurchaseButton at index {_focusIndex}");
-                    _operationCooldown = OperationCooldownTime;
-                    return;
-                }
-
-                // Last fallback: Unity Button
-                var button = item.gameObject.GetComponentInChildren<Button>();
-                if (button != null)
-                {
-                    button.onClick.Invoke();
-                    DebugLogger.Log(LogCategory.Handler, "Shop",
-                        $"Called onClick on Button at index {_focusIndex}");
-                    _operationCooldown = OperationCooldownTime;
-                    return;
-                }
-
-                ScreenReader.Say(Loc.Get("shop_activate_error"));
+                OpenPurchaseActions();
             }
             catch (Exception ex)
             {
@@ -852,10 +945,89 @@ namespace DuelLinksAccess
         /// Compact item format: name + price/stock info.
         /// Dispatches to type-specific formatters.
         /// </summary>
+        // Read the native event card when the controller's readiness flag
+        // disagrees with its displayed content. Never relax purchase checks.
+        private string GetEventPotion(MerchViewContentItem item, out GameObject scope)
+        {
+            scope = item?.gameObject;
+            if (_currentCategory != Category.Etc || scope == null || !scope.activeInHierarchy) return null;
+            var standard = item.TryCast<StandardItem>();
+            var title = standard?.titleLabel;
+            string name = title != null && title.gameObject.activeInHierarchy
+                ? ShopSearchPolicy.NativeEventPotionName(SafeReadText(title)) : null;
+            name ??= AccessibleUiText.ReadParts(scope).Select(ShopSearchPolicy.NativeEventPotionName)
+                .FirstOrDefault(n => n != null);
+            if (name != null || _currentItems.Count != 1) return name;
+            var view = GetActiveMerchView()?.gameObject;
+            if (view == null || !view.activeInHierarchy || !scope.transform.IsChildOf(view.transform)) return null;
+            // This single native product layout may bind the visible caption
+            // and price beside the wrapper rather than below it.
+            var names = AccessibleUiText.ReadParts(view).Select(ShopSearchPolicy.NativeEventPotionName)
+                .Where(n => n != null).Distinct().ToArray();
+            if (names.Length != 1) return null;
+            scope = view;
+            return names[0];
+        }
+
+        private string FormatEventPotion(MerchViewContentItem item, bool verbose)
+        {
+            string name = GetEventPotion(item, out var scope);
+            if (name == null) return null;
+            var parts = new List<string> { name };
+            string price = GetAllPricesFromGameObject(scope);
+            if (string.IsNullOrWhiteSpace(price))
+            {
+                var standard = item.TryCast<StandardItem>();
+                var tag = standard?.priceTag;
+                if (tag != null && tag.gameObject.activeInHierarchy)
+                    price = SafeReadText(tag);
+            }
+            var general = item.TryCast<GeneralItem2>();
+            string livePrice = null;
+            bool regularPotion = ShopSearchPolicy.IsRegularEventPotion(name);
+            if (regularPotion)
+            {
+                if (general == null && _currentItems.Count == 1)
+                {
+                    var view = GetActiveMerchView()?.gameObject;
+                    if (view != null && scope.transform.IsChildOf(view.transform))
+                    {
+                        var matches = new List<GeneralItem2>();
+                        foreach (var row in view.GetComponentsInChildren<GeneralItem2>(false))
+                        {
+                            var title = row?.titleLabel;
+                            if (title != null && title.gameObject.activeInHierarchy
+                                && ShopSearchPolicy.IsRegularEventPotion(SafeReadText(title)))
+                                matches.Add(row);
+                        }
+                        if (matches.Count == 1) general = matches[0];
+                    }
+                }
+                livePrice = EventShopPriceBindings.Read(general, Loc.Get("shop_crystals"));
+            }
+            // Prefer the price rendered/bound to the native buy button, not numbers
+            // elsewhere in the item caption or the overall shop.
+            price = ShopSearchPolicy.NativeEventPotionPrice(name, livePrice ?? price, null,
+                Loc.Get("shop_crystals"), Loc.Get("shop_event_crystal_amount_unreadable"));
+            if (!string.IsNullOrWhiteSpace(price)) parts.Add(price);
+            if (verbose)
+            {
+                var caption = item.TryCast<StandardItem>()?.caption;
+                if (caption != null && caption.gameObject.activeInHierarchy)
+                {
+                    string text = SafeReadText(caption);
+                    if (!string.IsNullOrWhiteSpace(text)) parts.Add(text);
+                }
+            }
+            return string.Join(". ", parts);
+        }
+
         private string FormatItemCompact(MerchViewContentItem item)
         {
             try
             {
+                string eventProduct = FormatEventPotion(item, verbose: false);
+                if (eventProduct != null) return eventProduct;
                 if (!item.isReady)
                     return Loc.Get("shop_item_loading");
 
@@ -902,6 +1074,8 @@ namespace DuelLinksAccess
         {
             try
             {
+                string eventProduct = FormatEventPotion(item, verbose: true);
+                if (eventProduct != null) return eventProduct;
                 if (!item.isReady)
                     return Loc.Get("shop_item_loading");
 
@@ -1292,28 +1466,29 @@ namespace DuelLinksAccess
                 var saleBtn = btn.TryCast<PurchaseButtonSale>();
                 if (saleBtn != null)
                 {
-                    // Real money price
-                    string rmPrice = SafeReadText(saleBtn.RMPrice);
-                    if (!string.IsNullOrEmpty(rmPrice))
+                    string amount = SafeReadText(saleBtn.RMPrice);
+                    string bonus = SafeReadText(saleBtn.BonusSum);
+                    var crystalPanel = saleBtn.crstPrice;
+                    bool crystalVisible = crystalPanel != null && crystalPanel.activeInHierarchy;
+                    string crystalAmount = null;
+                    if (crystalVisible)
                     {
-                        // Check for bonus
-                        string bonus = SafeReadText(saleBtn.BonusSum);
-                        if (!string.IsNullOrEmpty(bonus))
-                            return rmPrice + " (+" + bonus + " " + Loc.Get("shop_bonus") + ")";
-                        return rmPrice;
+                        var crystalText = crystalPanel.GetComponentInChildren<Text>();
+                        crystalAmount = SafeReadText(crystalText);
+                        if (string.IsNullOrWhiteSpace(crystalAmount))
+                            crystalAmount = AccessibleUiText.ReadParts(crystalPanel)
+                                .Find(ShopSearchPolicy.IsBareAmount);
                     }
-
-                    // Crystal price
-                    var crstGo = saleBtn.crstPrice;
-                    if (crstGo != null && crstGo.activeInHierarchy)
+                    // Some sale layouts expose the crystal amount in the general
+                    // price field. Only attach the crystal unit when its native
+                    // payment panel is visible; never infer it from the amount.
+                    string price = ShopSearchPolicy.ResolveSalePrice(crystalVisible, crystalAmount,
+                        amount, Loc.Get("shop_crystals"));
+                    if (!string.IsNullOrWhiteSpace(price))
                     {
-                        var crstText = crstGo.GetComponentInChildren<Text>();
-                        if (crstText != null)
-                        {
-                            string crstVal = SafeReadText(crstText);
-                            if (!string.IsNullOrEmpty(crstVal))
-                                return crstVal + " " + Loc.Get("shop_crystals");
-                        }
+                        if (!string.IsNullOrWhiteSpace(bonus))
+                            return price + " (+" + bonus + " " + Loc.Get("shop_bonus") + ")";
+                        return price;
                     }
 
                     // Limit info
@@ -1571,7 +1746,8 @@ namespace DuelLinksAccess
             {
                 Category.Cards => Loc.Get("shop_category_cards"),
                 Category.Structure => Loc.Get("shop_category_structure"),
-                Category.Etc => Loc.Get("shop_category_etc"),
+                Category.Etc => _currentItems.Count > 0 && _currentItems.All(i => GetEventPotion(i, out _) != null)
+                    ? Loc.Get("shop_category_event") : Loc.Get("shop_category_etc"),
                 Category.Bundle => Loc.Get("shop_category_bundle"),
                 Category.DPass => Loc.Get("shop_category_dpass"),
                 Category.Accessories => Loc.Get("shop_category_accessories"),

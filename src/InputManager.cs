@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 namespace DuelLinksAccess
@@ -63,6 +63,7 @@ namespace DuelLinksAccess
         public static bool IsKeyDown(KeyCode key)
         {
             if (_consumedKeys.Contains(key)) return false;
+            if ((key == KeyCode.Home || key == KeyCode.End) && BoundaryBlocked()) return false;
             return Input.GetKeyDown(key);
         }
 
@@ -113,6 +114,34 @@ namespace DuelLinksAccess
             if (!IsKeyDownOrRepeat(key)) return false;
             ConsumeKey(key);
             return true;
+        }
+
+        /// <summary>Move only the active list cursor; never activate or confirm an item.</summary>
+        public static bool TryConsumeListBoundary(int count, out int index)
+        {
+            index = -1;
+            if (count <= 0 || DuelEventAnnouncer.InDuel || BoundaryBlocked()) return false;
+            bool end;
+            if (TryConsumeKeyDown(KeyCode.Home)) end = false;
+            else if (TryConsumeKeyDown(KeyCode.End)) end = true;
+            else return false;
+            index = ListBoundaryPolicy.Destination(count, end);
+            return index >= 0;
+        }
+
+        private static bool BoundaryBlocked()
+        {
+            if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)
+                || Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt)
+                || Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift)) return true;
+            try
+            {
+                var selected = UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject;
+                var input = selected?.GetComponentInParent<UnityEngine.UI.InputField>();
+                if (input != null && input.isFocused) return true;
+            }
+            catch { return true; }
+            return false;
         }
 
         #endregion

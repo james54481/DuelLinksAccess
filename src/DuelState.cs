@@ -72,6 +72,7 @@ namespace DuelLinksAccess
         private static readonly int[] _lp = { -1, -1 };
         private static bool _inDuel;
         private static bool _duelEnded;
+        private static readonly DuelEngineReadMode EngineReadMode = new();
 
         #endregion
 
@@ -401,7 +402,7 @@ namespace DuelLinksAccess
             {
                 isFaceUp = true;
             }
-            else if (engineFace == 0 && !IsEngineHollow)
+            else if (!DuelEngineReadMode.UseVisualFace(engineFace, IsEngineHollow))
             {
                 // Single-player: trust the engine's face=0 answer.
                 isFaceUp = false;
@@ -419,9 +420,9 @@ namespace DuelLinksAccess
                 // best available proxy and is correct often enough.
                 try
                 {
-                    if (locate >= 1 && locate <= 8)
+                    if (CardSelectionPolicy.MonsterPosition(locate))
                         isFaceUp = root.isMonsterVisible;
-                    else if (locate >= 9 && locate <= 12)
+                    else if (CardSelectionPolicy.SpellPosition(locate))
                         isFaceUp = root.isStatusVisible;
                     else
                         isFaceUp = root.isMonsterVisible || root.isStatusVisible;
@@ -807,6 +808,7 @@ namespace DuelLinksAccess
             {
                 case Il2CppYgomGame.Duel.Engine.ViewType.DuelStart:
                     ObservedIdentities.Reset();
+                    EngineReadMode.Reset();
                     _inDuel = true;
                     _duelEnded = false;
                     _localSeat = -1; // matchmaking may have assigned a new seat
@@ -818,6 +820,7 @@ namespace DuelLinksAccess
 
                 case Il2CppYgomGame.Duel.Engine.ViewType.DuelEnd:
                     ObservedIdentities.Reset();
+                    EngineReadMode.Reset();
                     _duelEnded = true;
                     _inDuel = false;
                     break;
@@ -825,6 +828,8 @@ namespace DuelLinksAccess
                 case Il2CppYgomGame.Duel.Engine.ViewType.PhaseChange:
                     _currentPhase = (Il2CppYgomGame.Duel.Engine.Phase)p2;
                     _turnTracker.ObservePhase(p1);
+                    // Observe while there are still cards to corroborate the mode.
+                    _ = IsEngineHollow;
                     break;
 
                 case Il2CppYgomGame.Duel.Engine.ViewType.TurnChange:
@@ -856,6 +861,7 @@ namespace DuelLinksAccess
         public static void Reset()
         {
             ObservedIdentities.Reset();
+            EngineReadMode.Reset();
             _inDuel = false;
             _duelEnded = false;
             _localSeat = -1;
@@ -1224,27 +1230,32 @@ namespace DuelLinksAccess
         }
 
         /// <summary>
-        /// True when the engine's card-state queries are empty even though
-        /// the visual layer has data — the signal that this is a PvP duel
-        /// (server runs the logic, local engine is a renderer). Compares
-        /// engine hand count vs nearHandCard.m_InfoList.Count.
+        /// The game uses a server-backed initializer in online duels. If
+        /// unavailable, remember the engine/visual hand mismatch for this
+        /// duel. A later zero-card hand is not evidence that mode changed.
         /// </summary>
         public static bool IsEngineHollow
         {
             get
             {
+                if (!_inDuel || _duelEnded) return false;
+                if (EngineReadMode.IsHollow) return true;
+
+                try
+                {
+                    var initializer = Il2CppYgomGame.Duel.DuelClient.GetEngineInitializer();
+                    if (initializer?.TryCast<Il2CppYgomGame.Duel.EngineInitializerByServer>() != null)
+                        return EngineReadMode.Observe(true, null, 0);
+                }
+                catch { }
+
                 try
                 {
                     int my = MyPlayerNum();
-                    int engineHand = 0;
-                    try { engineHand = Il2CppYgomGame.Duel.Engine
-                        .DLL_DuelGetCardNum(my, LocateHand); }
-                    catch { }
-                    if (engineHand > 0) return false;
-
+                    int engineHand = Il2CppYgomGame.Duel.Engine.DLL_DuelGetCardNum(my, LocateHand);
+                    if (engineHand != 0) return false;
                     var hand = GetHandCardsFor(my);
-                    int visualHand = hand?.m_InfoList?.Count ?? 0;
-                    return visualHand > 0;
+                    return EngineReadMode.Observe(false, engineHand, hand?.m_InfoList?.Count ?? 0);
                 }
                 catch { return false; }
             }

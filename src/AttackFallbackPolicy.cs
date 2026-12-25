@@ -5,7 +5,9 @@ namespace DuelLinksAccess
         public static bool CanRetryMonsterZone(bool mainMonsterZone, bool extraMonsterZone,
             int owner, int localPlayer, int locate)
             => owner >= 0 && owner <= 1 && owner == localPlayer && ((mainMonsterZone && locate >= 1 && locate <= 3)
-                || (extraMonsterZone && (locate == 5 || locate == 6)));
+                || (extraMonsterZone && IsExtraMonsterLocate(locate)));
+        public static bool IsExtraMonsterLocate(int locate) => locate == 5 || locate == 6;
+
         public static bool IsBlockingCanvasHit(bool hasCanvas, int duelProviderId, int hitProviderId)
             => hasCanvas && (duelProviderId == 0 || hitProviderId == 0 || duelProviderId != hitProviderId);
 

@@ -9,14 +9,30 @@ namespace DuelLinksAccess
         private float _ticketOperationRefreshAt;
         private float _ticketListPollAt;
         private string _ticketDisplayedSignature;
+        private bool SupportsCardListOperations()
+        {
+            string mode = GetModeName();
+            return TicketBrowseSourcePolicy.SupportsCardListOperations(mode,
+                mode != "RespectOrb" || _vc?.isCardTab == true);
+        }
+
+        private bool IsCurrencyCardExchange() => TicketBrowseSourcePolicy.IsCurrencyCardExchange(GetModeName());
+
+        private static bool IsVisible(Behaviour control)
+            => control != null && control.isActiveAndEnabled;
         private string TicketDisplayedSignature()
         {
-            if (_vc == null || GetModeName() != "CardTicket" || _vc.mainChoiceData == null) return null;
+            if (_vc == null || !SupportsCardListOperations() || _vc.mainChoiceData == null) return null;
             var data = _vc.mainChoiceData;
             var signature = new System.Text.StringBuilder();
-            signature.Append(_vc.GetInstanceID()).Append(':').Append(data.GetListNum());
-            for (int n = 0; n < data.GetListNum(); n++) {
-                var card = data.GetListItem(n);
+            int count = data.GetListNum();
+            signature.Append(_vc.GetInstanceID()).Append(':').Append(count);
+            // BOX catalogues contain thousands of entries. Sample for routine
+            // detection; explicit operations also schedule a full list refresh.
+            int samples = IsCurrencyCardExchange() ? Math.Min(count, 21) : count;
+            for (int n = 0; n < samples; n++) {
+                int index = samples == count || samples < 2 ? n : (int)((long)n * (count - 1) / (samples - 1));
+                var card = data.GetListItem(index);
                 signature.Append('|').Append(card.Mrk).Append(':').Append(card.Kirarity);
             }
             return signature.ToString();
@@ -27,9 +43,23 @@ namespace DuelLinksAccess
         };
         private bool ProcessTicketOperations()
         {
-            if (GetModeName() != "CardTicket") return false;
+            if (!SupportsCardListOperations()) { _ticketOperationsOpen = false; return false; }
             if (!_ticketOperationsOpen) {
                 if (!InputManager.TryConsumeKeyDown(KeyCode.M)) return false;
+                if (IsCurrencyCardExchange())
+                {
+                    var controls = _vc?.filterAndSort;
+                    if (!IsVisible(controls))
+                    {
+                        ScreenReader.Say(Loc.Get("deck_operations_unavailable"));
+                        return true;
+                    }
+                    // The game starts with its native tools folded away. Mirror
+                    // opening only the small triangle, never a reward control.
+                    if (IsVisible(controls.menuButton) && controls.menuButton.IsInteractable()
+                        && !IsVisible(controls.searchButton))
+                        controls.menuButton.isOn = !controls.menuButton.isOn;
+                }
                 _ticketOperationsOpen = true; _ticketOperationIndex = 0;
                 ScreenReader.Say(Loc.Get("ticket_operations_help"));
                 ScreenReader.SayQueued(Loc.Get(TicketOperations[0]));
@@ -39,6 +69,13 @@ namespace DuelLinksAccess
                 || InputManager.TryConsumeKeyDown(KeyCode.M)) {
                 _ticketOperationsOpen = false; AnnounceCurrentCard(); return true;
             }
+            if (InputManager.TryConsumeListBoundary(TicketOperations.Length, out int boundaryIndex))
+            {
+                _ticketOperationIndex = boundaryIndex;
+                ScreenReader.Say(Loc.Get(TicketOperations[_ticketOperationIndex]));
+                return true;
+            }
+
             if (InputManager.TryConsumeKeyDown(KeyCode.UpArrow)) {
                 _ticketOperationIndex = (_ticketOperationIndex + TicketOperations.Length - 1) % TicketOperations.Length;
                 ScreenReader.Say(Loc.Get(TicketOperations[_ticketOperationIndex]));
@@ -64,17 +101,20 @@ namespace DuelLinksAccess
                     throw new InvalidOperationException("Filter controls unavailable");
                 switch (index) {
                     case 0:
-                        if (controls.searchButton == null || !controls.searchButton.IsInteractable()) throw new InvalidOperationException("Search disabled");
+                        if (!IsVisible(controls.searchButton) || !controls.searchButton.IsInteractable()) throw new InvalidOperationException("Search disabled");
                         controls.SearchSettingClicked(true); break;
-                    case 1: controls.SortClicked(); break;
+                    case 1:
+                        if (IsCurrencyCardExchange() && !IsVisible(controls.sortButtonLabel))
+                            throw new InvalidOperationException("Sort disabled");
+                        controls.SortClicked(); break;
                     case 2:
-                        if (controls.filterButton == null || !controls.filterButton.IsInteractable()) throw new InvalidOperationException("Filter disabled");
+                        if (!IsVisible(controls.filterButton) || !controls.filterButton.IsInteractable()) throw new InvalidOperationException("Filter disabled");
                         controls.FilterSettingClicked(true); break;
                     case 3:
-                        if (controls.clearButton == null || !controls.clearButton.IsInteractable()) throw new InvalidOperationException("No filters to clear");
+                        if (!IsVisible(controls.clearButton) || !controls.clearButton.IsInteractable()) throw new InvalidOperationException("No filters to clear");
                         controls.clearButton.onClick.Invoke(); break;
                     case 4:
-                        if (controls.orderButton == null || !controls.orderButton.IsInteractable()) throw new InvalidOperationException("Order disabled");
+                        if (!IsVisible(controls.orderButton) || !controls.orderButton.IsInteractable()) throw new InvalidOperationException("Order disabled");
                         controls.orderButton.isOn = !controls.orderButton.isOn; break;
                     default: throw new InvalidOperationException("Unknown operation");
                 }
@@ -87,13 +127,18 @@ namespace DuelLinksAccess
         }
         private void RefreshTicketAfterOperation()
         {
-            if (GetModeName() != "CardTicket") return;
+            if (!SupportsCardListOperations())
+            {
+                if (IsCurrencyCardExchange()) { _ticketDisplayedSignature = null; _ticketOperationRefreshAt = 0f; }
+                return;
+            }
             // Observe the actual native result, including zero matches and sort
             // changes. This also catches delayed native callbacks after closing.
             if (Time.unscaledTime >= _ticketListPollAt) {
                 _ticketListPollAt = Time.unscaledTime + 0.3f;
                 string signature = TicketDisplayedSignature();
-                if (_ticketDisplayedSignature != null && signature != _ticketDisplayedSignature)
+                if (signature != _ticketDisplayedSignature
+                    && (_ticketDisplayedSignature != null || GetModeName() == "CardTrader" || IsCurrencyCardExchange()))
                     _ticketOperationRefreshAt = Time.unscaledTime;
                 _ticketDisplayedSignature = signature;
             }
@@ -101,6 +146,11 @@ namespace DuelLinksAccess
             _ticketOperationRefreshAt = 0f;
             int mrk = _focusIndex >= 0 && _focusIndex < _cardIds.Count ? _cardIds[_focusIndex] : 0;
             long rarity = _focusIndex >= 0 && _focusIndex < _cardKirarities.Count ? _cardKirarities[_focusIndex] : -1;
+            if (IsCurrencyCardExchange() && _vc?.mainChoiceData == null)
+            {
+                _ticketOperationRefreshAt = Time.unscaledTime + 0.25f;
+                return;
+            }
             RefreshCardList();
             _focusIndex = 0;
             for (int n = 0; n < _cardIds.Count; n++)

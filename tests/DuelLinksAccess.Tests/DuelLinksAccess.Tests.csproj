@@ -9,11 +9,25 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../../src/DominationResultPolicy.cs" Link="Source/DominationResultPolicy.cs" />
+    <Compile Include="../../src/PickGiftPolicy.cs" Link="Source/PickGiftPolicy.cs" />
+    <Compile Include="../../src/DominationDetailPolicy.cs" Link="Source/DominationDetailPolicy.cs" />
+    <Compile Include="../../src/DominationMapPolicy.cs" Link="Source/DominationMapPolicy.cs" />
+    <Compile Include="../../src/ResultExperienceLabels.cs" Link="Source/ResultExperienceLabels.cs" />
+    <Compile Include="../../src/TextEditorResult.cs" Link="Source/TextEditorResult.cs" />
+    <Compile Include="../../src/TextEditorWindowScript.cs" Link="Source/TextEditorWindowScript.cs" />
+    <Compile Include="../../src/TutorialCharacterBindingPolicy.cs" Link="Source/TutorialCharacterBindingPolicy.cs" />
+    <Compile Include="../../src/ShopLineupPolicy.cs" Link="Source/ShopLineupPolicy.cs" />
+    <Compile Include="../../src/ShopSearchPolicy.cs" Link="Source/ShopSearchPolicy.cs" />
+    <Compile Include="../../src/ListBoundaryPolicy.cs" Link="Source/ListBoundaryPolicy.cs" />
+    <Compile Include="../../src/EventCharacterChoicePolicy.cs" Link="Source/EventCharacterChoicePolicy.cs" />
     <Compile Include="../../src/DuelLifecycleTracker.cs" Link="Source/DuelLifecycleTracker.cs" />
     <Compile Include="../../src/MaximumEffectPolicy.cs" Link="Source/MaximumEffectPolicy.cs" />
     <Compile Include="../../src/TutorialInstructionTracker.cs" Link="Source/TutorialInstructionTracker.cs" />
     <Compile Include="../../src/TutorialNativeMenuPolicy.cs" Link="Source/TutorialNativeMenuPolicy.cs" />
     <Compile Include="../../src/EncounterDuelMenuPolicy.cs" Link="Source/EncounterDuelMenuPolicy.cs" />
+    <Compile Include="../../src/StyleMissionPolicy.cs" Link="Source/StyleMissionPolicy.cs" />
+    <Compile Include="../../src/DeckAccessoryPolicy.cs" Link="Source/DeckAccessoryPolicy.cs" />
     <Compile Include="../../src/GrStampPolicy.cs" Link="Source/GrStampPolicy.cs" />
     <Compile Include="../../src/MaximumAtkTutorialPolicy.cs" Link="Source/MaximumAtkTutorialPolicy.cs" />
     <Compile Include="../../src/DailyRewardPolicy.cs" Link="Source/DailyRewardPolicy.cs" />
@@ -45,6 +59,11 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
+    <Compile Include="..\..\src\DuelRoomLabelPolicy.cs" Link="Source\DuelRoomLabelPolicy.cs" />
+    <Compile Include="..\..\src\DuelRoomPickerPolicy.cs" Link="Source\DuelRoomPickerPolicy.cs" />
+    <Compile Include="..\..\src\DuelRoomModePolicy.cs" Link="Source\DuelRoomModePolicy.cs" />
+    <Compile Include="..\..\src\DuelRoomSearchPolicy.cs" Link="Source\DuelRoomSearchPolicy.cs" />
+    <Compile Include="..\..\src\DuelRoomMainPolicy.cs" Link="Source\DuelRoomMainPolicy.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -79,6 +98,8 @@
     <Compile Include="..\..\src\SettingsAccessibilityPolicy.cs" Link="Source\SettingsAccessibilityPolicy.cs" />
     <Compile Include="..\..\src\AccessibleUiPolicy.cs" Link="Source\AccessibleUiPolicy.cs" />
     <Compile Include="..\..\src\AttackFallbackPolicy.cs" Link="Source\AttackFallbackPolicy.cs" />
+    <Compile Include="..\..\src\SkillExchangeFilterPolicy.cs" Link="Source\SkillExchangeFilterPolicy.cs" />
+    <Compile Include="..\..\src\DuelEngineReadMode.cs" Link="Source\DuelEngineReadMode.cs" />
     <Compile Include="..\..\src\DrawSkillChoice.cs" Link="Source\DrawSkillChoice.cs" />
     <Compile Include="..\..\src\AutomaticDrawController.cs" Link="Source\AutomaticDrawController.cs" />
     <Compile Include="..\..\src\CardProgressionFormatter.cs" Link="Source\CardProgressionFormatter.cs" />
@@ -102,6 +123,7 @@
     <Compile Include="..\..\src\TicketBrowseSourcePolicy.cs" Link="Source\TicketBrowseSourcePolicy.cs" />
     <Compile Include="..\..\src\ChronicleItemPolicy.cs" Link="Source\ChronicleItemPolicy.cs" />
     <Compile Include="..\..\src\TicketExchangePolicy.cs" Link="Source\TicketExchangePolicy.cs" />
+    <Compile Include="..\..\src\ShopEntrancePolicy.cs" Link="Source\ShopEntrancePolicy.cs" />
     <Compile Include="..\..\src\TraderPresentationPolicy.cs" Link="Source\TraderPresentationPolicy.cs" />
     <Compile Include="..\..\src\TradeExecutionPolicy.cs" Link="Source\TradeExecutionPolicy.cs" />
     <Compile Include="..\..\src\TutorialArrowPolicy.cs" Link="Source\TutorialArrowPolicy.cs" />
@@ -123,6 +145,8 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\..\src\EventGachaPolicy.cs" Link="Source\EventGachaPolicy.cs" />
+    <Compile Include="..\..\src\AnniversaryLotteryPolicy.cs" Link="Source\AnniversaryLotteryPolicy.cs" />
+    <Compile Include="..\..\src\ClaimRewardPolicy.cs" Link="Source\ClaimRewardPolicy.cs" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\..\src\StoryRewardEventPolicy.cs" Link="Source\StoryRewardEventPolicy.cs" />

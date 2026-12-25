@@ -666,6 +666,10 @@ namespace DuelLinksAccess
             return true;
         }
 
+        private static bool IsRegularInventory(CardTraderInfoBase item)
+            => item != null && TradeExecutionPolicy.IsRegularInventory(
+                item.itemType == CardTraderInfoBase.Type.List, item.itemId, item.gId, item.rareId);
+
         private void SelectCurrentItem()
         {
             if (_operationCooldown > 0f || _vc == null || _items.Count == 0) return;
@@ -725,12 +729,22 @@ namespace DuelLinksAccess
                             + $"+ gotoChangeCardList({item.itemId})");
                         return;
 
-                    // Rarity-list header — drills into the R/SR/UR sub-list.
                     case CardTraderInfoBase.Type.List:
-                        _vc.OnClickOpenList();
+                        // All list tiles follow the same native pointer route, including
+                        // the glossy and prismatic upgrade lists. No trade is submitted.
+                        var carousel = _vc.CardTrader2DMgr;
+                        if (carousel != null) carousel.SetCurrent(_focusIndex);
+                        var centered = _vc.getCurrentItem();
+                        if (!TradeExecutionPolicy.CanOpenTraderList(carousel != null,
+                            centered != null && centered.itemType == CardTraderInfoBase.Type.List,
+                            SameTradeOffer(centered, item)))
+                        {
+                            ScreenReader.Say(Loc.Get("trader_select_failed", name));
+                            return;
+                        }
                         _operationCooldown = OperationCooldownTime;
-                        ScreenReader.Say(Loc.Get("trader_selected", name));
-                        DebugLogger.Log(LogCategory.Handler, "CardTrader", "  -> OnClickOpenList");
+                        _vc.OnClickCard(centered.itemId, centered.rareId);
+                        DebugLogger.Log(LogCategory.Handler, "CardTrader", $"Opened carousel list callback: {name}");
                         return;
 
                     case CardTraderInfoBase.Type.SoldOut:
@@ -1129,6 +1143,9 @@ namespace DuelLinksAccess
 
         private string FormatItem(CardTraderInfoBase item, bool verbose)
         {
+            if (item.itemType == CardTraderInfoBase.Type.BoxChip)
+                return FormatBoxChipEntry(item);
+
             var parts = new List<string> { GetItemName(item) };
 
             // Rush Duel cards appear in the trader's normal card lists but a
@@ -1273,6 +1290,67 @@ namespace DuelLinksAccess
             return string.Join(", ", parts);
         }
 
+        // Only the currently centered BOX exchange has authority over the
+        // visible required/owned row. Never read an adjacent offer's panel.
+        private string FormatBoxChipEntry(CardTraderInfoBase item)
+        {
+            string title = GetItemName(item);
+            try
+            {
+                var panel = _vc?.infoWindow;
+                if (_vc != null && SameTradeOffer(_vc.getCurrentItem(), item)
+                    && panel?.gameObject?.activeInHierarchy == true)
+                {
+                    var rows = panel.m_itemIcon;
+                    int count = 0, required = 0;
+                    long displayedOwned = 0;
+                    if (rows != null)
+                    {
+                        foreach (var row in rows)
+                        {
+                            if (row?.gameObject?.activeInHierarchy != true) continue;
+                            var use = row.m_ItemUseNumText;
+                            var own = row.m_ItemPossNumText;
+                            if (use?.gameObject?.activeInHierarchy != true
+                                || own?.gameObject?.activeInHierarchy != true) continue;
+                            count++;
+                            if (TradeExecutionPolicy.TryReadBoxChipCostLine(
+                                StripMarkup(use.text), StripMarkup(own.text), out int cost, out long balance))
+                            {
+                                required = cost;
+                                displayedOwned = balance;
+                            }
+                        }
+                    }
+                    if (count == 1 && required > 0)
+                        return Loc.Get("trader_box_chip_cost_and_balance", title, required, displayedOwned);
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.Log(LogCategory.Handler, "CardTrader", $"BOX chip cost row unavailable: {ex.Message}");
+            }
+            // This offer has a native item identity (the same ID handed to the
+            // BOX picker). Read only that currency; don't guess cost or stock.
+            long? owned = TradeExecutionPolicy.ReadOwnedItem(item.itemId, id => ItemUtil.GetNum(id));
+            if (!owned.HasValue) return title + ", " + Loc.Get("trader_owned_unknown");
+            try
+            {
+                var costs = item.itemParam;
+                if (costs != null && costs.Length == 1)
+                {
+                    var entry = costs[0];
+                    if (entry != null && entry.Length >= 2 && entry[0] == item.itemId && entry[1] > 0)
+                        return Loc.Get("trader_box_chip_cost_and_balance", title, entry[1], owned.Value);
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.Log(LogCategory.Handler, "CardTrader", $"BOX chip configured cost unavailable: {ex.Message}");
+            }
+            return Loc.Get("trader_box_chip_balance", title, owned.Value);
+        }
+
         private static string StripMarkup(string text)
         {
             if (string.IsNullOrEmpty(text)) return "";
@@ -1324,7 +1402,7 @@ namespace DuelLinksAccess
                     return Loc.Get("trader_skill_lottery");
 
                 case CardTraderInfoBase.Type.List:
-                    return Loc.Get("trader_rarity_list", RarityLabel(item.rareId));
+                    return Loc.Get(TradeExecutionPolicy.TraderListLabel(IsRegularInventory(item), item.rareId));
 
                 case CardTraderInfoBase.Type.Chroniclizer:
                     return Loc.Get("trader_chroniclizer");
@@ -1354,14 +1432,6 @@ namespace DuelLinksAccess
             CardTraderInfoBase.Type.BoxChip     => Loc.Get("trader_box_chip"),
             CardTraderInfoBase.Type.RespectOrb  => Loc.Get("trader_respect_orb"),
             _                                   => Loc.Get("duel_unknown_card"),
-        };
-
-        private static string RarityLabel(long rareId) => rareId switch
-        {
-            1 => "Rare",
-            2 => "Super Rare",
-            3 => "Ultra Rare",
-            _ => $"Rarity {rareId}",
         };
 
         private static string GetCardName(int mrk)

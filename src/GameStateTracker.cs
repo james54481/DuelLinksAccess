@@ -424,8 +424,10 @@ namespace DuelLinksAccess
                     && DuelEventAnnouncer.InDuel;
                 bool suppressTutorialArrow = newScreen == GameScreen.Dialog
                     && LastViewControllerName == "TutorialArrowPart";
+                bool suppressDominationSupport = newScreen == GameScreen.Dialog
+                    && DialogHandler.OpeningDominationSupport(LastViewControllerName);
                 string text = Loc.Get(locKey);
-                if (!string.IsNullOrEmpty(text) && !suppressDuelDialog && !suppressTutorialArrow)
+                if (!string.IsNullOrEmpty(text) && !suppressDuelDialog && !suppressTutorialArrow && !suppressDominationSupport)
                 {
                     ScreenReader.Say(text);
                 }

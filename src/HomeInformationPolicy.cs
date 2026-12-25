@@ -21,9 +21,21 @@ namespace DuelLinksAccess
             // event path, never by that shared filename alone.
             if (path != null && path.EndsWith("/Event/Ev0196/Images/#/GUI_T_Banner2", System.StringComparison.Ordinal))
                 return "home_information_duelist_road_lottery";
+            // 2026-12-23: each exact native banner path verified in the ongoing activity list.
+            if (path == "file://Event/Ev0203/Images/#/GUI_T_Banner")
+                return "home_information_rafael_unlock";
+            if (path == "file://Special/Images/#/Campaign146_Banner1")
+                return "home_information_anniversary_eve";
+            if (path == "file://Special/Images/#/Campaign148_Banner2")
+                return "home_information_anniversary_lucky_draw";
+            if (path == "file://Special/Images/#/Campaign22_Banner1")
+                return "home_information_pick_a_gift";
+            if (path == "file://Temp/Event/Ev0194/Images/#/GUI_T_Banner2")
+                return "home_information_duel_domination_lottery";
             string name = path == null ? "" : path.Substring(path.LastIndexOf('/') + 1);
             return name switch
             {
+                "CharaLvUp_SEVENS" when path == "file://Special/Images/#/CharaLvUp_SEVENS" => "home_information_sevens_level_cap",
                 "Convenient_Banner1" => "home_information_useful_features",
                 "GUI_T_KCreport_Banner1" => "home_information_kc_report",
                 "Column_Banner1" => "home_information_duel_column",

@@ -34,6 +34,13 @@ namespace DuelLinksAccess
                 AnnounceCurrentCard();
                 return true;
             }
+            if (InputManager.TryConsumeListBoundary(OperationKeys.Length, out int boundaryIndex))
+            {
+                _operationMenuIndex = boundaryIndex;
+                ScreenReader.Say(Loc.Get(OperationKeys[_operationMenuIndex]));
+                return true;
+            }
+
             if (InputManager.TryConsumeKeyDown(KeyCode.UpArrow))
             {
                 _operationMenuIndex = (_operationMenuIndex + OperationKeys.Length - 1) % OperationKeys.Length;

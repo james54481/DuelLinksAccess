@@ -15,6 +15,17 @@ namespace DuelLinksAccess
     default: return null;
    }
   }
+  // "Change" is ambiguous elsewhere. Only the observed finish dialog gets this alias.
+  public static bool IsTraderFinishConfirmation(string label, string mode, string title, string description)
+  {
+   if (mode != "TrChgKira2" && mode != "TrChgKira3") return false;
+   if (!string.Equals(label?.Trim(), "變更", StringComparison.Ordinal)) return false;
+   return Compact(title) == "亮面/鑽面變更"
+    && Compact(description) is "要修改您選擇的卡片的特製稀有度嗎？" or "要修改您選擇的卡片的特製稀有度嗎?";
+  }
+  private static string Compact(string value)
+   => string.Concat((value ?? "").Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+
   public static string SemanticAction(string name)
   {
    string n=(name ?? "").Replace("_", "").Replace("-", "").ToLowerInvariant();

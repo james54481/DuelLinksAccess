@@ -17,7 +17,7 @@ public sealed class AttackFallbackPolicyTests
     [InlineData(false, true, 0, 0, 2, false)]
     [InlineData(true, false, 0, 0, 5, false)]
     [InlineData(false, false, 0, 0, 2, false)]
-    public void NativeRetryIncludesBothLocalExtraMonsterSlotsButRejectsOtherOwnersAndZones(
+    public void NativeTapAndAttackFallbackIncludeBothLocalExtraMonsterSlotsButRejectOtherOwnersAndZones(
         bool main, bool extra, int owner, int local, int locate, bool expected)
         => Assert.Equal(expected, AttackFallbackPolicy.CanRetryMonsterZone(main, extra, owner, local, locate));
     [Theory]

@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using System.Text.RegularExpressions;
 using Xunit;
 
@@ -77,7 +77,7 @@ public sealed class LocalizationSupportTests
         Assert.Equal(english.Keys.OrderBy(k => k), translated.Keys.OrderBy(k => k));
         Assert.Equal("寶石", translated["shop_gems"]);
         Assert.Equal("主牌組", translated["deck_zone_main_name"]);
-        Assert.Equal("卡片商人", translated["trader_entered"]);
+        Assert.Equal("卡片交易商", translated["trader_entered"]);
         Assert.Equal("任務", translated["home_missions"]);
         Assert.Equal("剩餘 7 張票券", LocalizationCatalog.Load("zh-TW").Get("ticket_count", 7));
         Assert.Contains("左、右鍵", translated["transfer_entered"]);

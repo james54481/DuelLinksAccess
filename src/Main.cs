@@ -17,7 +17,7 @@ using System.Collections;
 //   See docs/technical-reference.md section "CRITICAL: Accessing Game Code"
 // ============================================================================
 
-[assembly: MelonInfo(typeof(DuelLinksAccess.Main), "DuelLinksAccess", "1.4.2.11", "DuelLinksAccess Team")]
+[assembly: MelonInfo(typeof(DuelLinksAccess.Main), "DuelLinksAccess", "1.4.2.12", "DuelLinksAccess Team")]
 [assembly: MelonGame("Konami Digital Entertainment Co., Ltd.", "Yu-Gi-Oh! DUEL LINKS")]
 
 namespace DuelLinksAccess
@@ -136,6 +136,11 @@ namespace DuelLinksAccess
             // Input manager must update first — clears consumed keys
             InputManager.Update();
 
+            AccessibleTextEditor.Poll();
+            if (AccessibleTextEditor.BlocksGameInput) return;
+
+            SettingsShortcut.Poll();
+
             // Global hotkeys work regardless of game ready state
             if (ProcessHotkeys()) return;
 
@@ -205,6 +210,13 @@ namespace DuelLinksAccess
                 return true;
             }
 
+            // Consume Ctrl+1 before any screen-specific number-key action.
+            if (IsControlHeld() && InputManager.TryConsumeKeyDown(KeyCode.Alpha1))
+            {
+                SettingsShortcut.Request();
+                return true;
+            }
+
             // F1 = Help
             if (InputManager.TryConsumeKeyDown(KeyCode.F1))
             {
@@ -217,6 +229,7 @@ namespace DuelLinksAccess
             if (DebugMode && InputManager.TryConsumeKeyDown(KeyCode.F2))
             {
                 GameStateTracker.DumpCurrentState();
+                DominationMapTrace.Dump();
                 return true;
             }
 
@@ -316,6 +329,7 @@ namespace DuelLinksAccess
             _dialogHandler?.Update();
             if (_dialogHandler?.IsActive == true) return;
 
+            if (DominationResultOverlay.Update()) return;
             if (DailyRewardOverlay.Update()) return;
 
             // Safety net: TutorialArrow on dialog stack but screen is not Dialog/Duel.
@@ -1112,7 +1126,7 @@ namespace DuelLinksAccess
 
         private void AnnounceHelp()
         {
-            string help = Loc.Get("help_text_unified") + " " + Loc.Get("deck_operations_help_extra") + " " + Loc.Get("ui_shop_help")
+            string help = Loc.Get("list_boundary_help") + " " + Loc.Get("settings_shortcut_help") + " " + Loc.Get("help_text_unified") + " " + Loc.Get("deck_operations_help_extra") + " " + Loc.Get("ui_shop_help")
                 + " " + Loc.Get("duel_skill_help");
             ScreenReader.Say(help);
         }
