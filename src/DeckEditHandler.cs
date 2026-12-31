@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using MelonLoader;
 using UnityEngine;
@@ -302,7 +302,7 @@ namespace DuelLinksAccess
             RefreshCollectionList();
         }
 
-        private void RefreshDeckLists()
+        private bool RefreshDeckLists()
         {
             _mainDeckMrks.Clear();
             _extraDeckMrks.Clear();
@@ -310,9 +310,10 @@ namespace DuelLinksAccess
             try
             {
                 var deckInfo = _vc?.deckInfo;
-                if (deckInfo == null) return;
+                if (deckInfo == null) return false;
 
                 var mainDeck = deckInfo.mainDeck;
+                if (mainDeck == null) return false;
                 if (mainDeck != null)
                 {
                     for (int i = 0; i < mainDeck.Count; i++)
@@ -331,12 +332,22 @@ namespace DuelLinksAccess
                         _extraDeckMrks.Add(card.Mrk);
                     }
                 }
+                return true;
             }
             catch (Exception ex)
             {
                 DebugLogger.Log(LogCategory.Handler, "DeckEdit",
                     $"RefreshDeckLists error: {ex.Message}");
+                return false;
             }
+        }
+
+        private bool TryReadDeckCopies(int mrk, out int count)
+        {
+            count = 0;
+            if (mrk <= 0 || !RefreshDeckLists()) return false;
+            count = DeckEditPolicy.CountCardCopies(_mainDeckMrks, _extraDeckMrks, mrk);
+            return true;
         }
 
         private void RefreshCollectionList()
@@ -740,8 +751,7 @@ namespace DuelLinksAccess
                     return Loc.Get("deck_reason_full", mainMax);
 
                 // Check same card limit (max 3 copies)
-                int inDeck = _vc.GetNumForDeck(mrk, 0);
-                if (inDeck >= 3)
+                if (TryReadDeckCopies(mrk, out int inDeck) && inDeck >= 3)
                     return Loc.Get("deck_reason_limit", inDeck);
 
                 // Check if player doesn't have more copies
@@ -1082,15 +1092,27 @@ namespace DuelLinksAccess
         {
             string verbose = CardFormatter.FormatVerbose(mrk);
 
-            // In collection zone, append deck ownership info
+            // In collection zone, speak all owned copies before the live deck count.
+            // The visual collection can include multiple finishes for a single card MRK.
             if (_currentZone == Zone.Collection && _vc != null)
             {
+                int owned = -1;
                 try
                 {
-                    int inDeck = _vc.GetNumForDeck(mrk, 0);
-                    verbose += ". " + Loc.Get("deck_card_in_deck", inDeck);
+                    if (_vc.trunkData != null && mrk > 0)
+                        owned = _vc.trunkData.GetNum(mrk);
                 }
                 catch { }
+                bool deckCountKnown = TryReadDeckCopies(mrk, out int inDeck);
+                string ownedText = owned >= 0
+                    ? Loc.Get("deck_card_owned_count", owned)
+                    : Loc.Get("deck_card_owned_unknown");
+                string deckText = deckCountKnown
+                    ? Loc.Get("deck_card_in_deck", inDeck)
+                    : Loc.Get("deck_card_in_deck_unknown");
+                verbose += ". " + Loc.Get("deck_card_collection_counts", ownedText, deckText);
+                DebugLogger.Log(LogCategory.Handler, "DeckEdit",
+                    $"[collection count] mrk={mrk} owned={owned} inDeck={(deckCountKnown ? inDeck : -1)}");
             }
 
             return verbose;

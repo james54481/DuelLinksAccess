@@ -330,6 +330,8 @@ namespace DuelLinksAccess
                 string dialogText = dialogRoot.GetComponent<Il2CppYgomGame.Deck.DrawTestViewController>() != null
                     ? Loc.Get("deck_trial_help") : ReadDialogText(dialogRoot);
                 dialogText = DeckCopySpeech.Confirmation(GetTopVcRoot("content"), dialogText);
+                var storeGiftKind = StoreGiftPolicy.Identify(GetTopVcRoot("content")?.name, dialogRoot.name, dialogText);
+                var lotteryDialogTitle = LotteryDialogTitle(dialogRoot, dialogText);
                 bool legacyMissionReceipt = SetLegacyMissionReceipt(dialogRoot, dialogText);
                 bool roomSearchFilter = IsRoomSearchFilter(dialogRoot);
                 bool roomSearchInfo = IsRoomSearchInfo(dialogRoot);
@@ -350,9 +352,12 @@ namespace DuelLinksAccess
                 var supportBody = DominationMapPolicy.Page(supportMap?.name) ? ReadDominationSupport(dialogRoot) : null;
                 bool dominationRewards = IsDominationRewards(dialogRoot);
                 if (dominationRewards) dialogText = Loc.Get("domination_rewards_help");
+
+                if (StoreGiftPolicy.IsCrystalPurchaseConfirmation(GetTopVcRoot("content")?.name, dialogRoot.name, dialogText))
+                    dialogText = Loc.Get("store_steam_payment_warning") + " " + dialogText;
                 if (supportBody == null && !dominationRewards && !reportRoomModeSelection && !styleMissionDialog && !reportFilterSelection && !reportIconSelection && !reportDeckAccessoryTab && dialogRoot.name != "AutoDeckDialog" && !IsGameHelpPage(dialogRoot) && !HasEventDetailTabs(dialogRoot) && !IsEventGachaRewardList(dialogRoot) && !IsEventGachaReceipt(dialogRoot) && FindSettings(dialogRoot) == null && !string.IsNullOrEmpty(dialogText) && dialogText != _lastDialogText)
                 {
-                    AnnounceDialogText(IsShopIntroduction(dialogRoot) ? Loc.Get("shop_intro_help") : dialogText);
+                    AnnounceDialogText(lotteryDialogTitle != null ? Loc.Get("store_gift_browse", lotteryDialogTitle) : storeGiftKind != StoreGiftKind.None ? Loc.Get("store_gift_browse", StoreGiftPolicy.Title(storeGiftKind)) : IsShopIntroduction(dialogRoot) ? Loc.Get("shop_intro_help") : dialogText);
                 }
 
                 // Find sliders in the dialog hierarchy (including inactive — just loaded)
@@ -468,6 +473,8 @@ namespace DuelLinksAccess
                 TidyGateRewardRateItems(dialogRoot);
                 ApplyGameHelp(dialogRoot);
                 ApplyShopIntroduction(dialogRoot);
+                ApplyStoreGiftDialog(dialogRoot, storeGiftKind, dialogText);
+                ApplyAnniversaryLotteryDialog(dialogRoot, lotteryDialogTitle, dialogText);
                 if (!legacyMissionReceipt && TryApplyBulkClaimReward(dialogRoot, dialogText)) return;
                 // Scrollbars and their handles are not separate keyboard
                 // destinations. Keep the native scroll view and real sliders.

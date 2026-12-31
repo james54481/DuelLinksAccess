@@ -44,7 +44,9 @@ namespace DuelLinksAccess
                 DuelRoomPickerBindings.Register(harmony);
                 DeckSaveFeedback.Register(harmony);
                 HomeInformation.Register(harmony);
+                try { DuelQuestOverlay.Register(harmony); } catch (Exception ex) { MelonLogger.Warning("[DuelQuest] " + ex.Message); }
                 try { EventShopPriceBindings.Register(harmony); } catch (Exception ex) { MelonLogger.Warning("[ShopPrice] " + ex.Message); }
+                try { ShopHomeRowBindings.Register(harmony); } catch (Exception ex) { MelonLogger.Warning("[ShopCosmetic] " + ex.Message); }
 
                 _applied = HarmonyPatchPolicy.RequiredPatchesApplied(
                     push, pop, runEffect);

@@ -68,5 +68,25 @@ namespace DuelLinksAccess.Tests
         [Fact]
         public void EmptyCategoryDoesNotReadItems()
             => Assert.Equal(-1, ShopSearchPolicy.Find(0, 0, false, "商品", _ => throw new Exception()));
-    }
+        [Theory]
+    [InlineData("道具卡套","道具卡套")]
+    [InlineData("載入中",null)]
+    [InlineData("未知商品",null)]
+    [InlineData("Loading...",null)]
+    [InlineData("Button",null)]
+    [InlineData("100",null)]
+    [InlineData("https://example.com",null)]
+    public void ProductTitleMustBeActualVisibleText(string title,string expected)
+        => Assert.Equal(expected,ShopSearchPolicy.NativeProductTitle(title,"載入中","未知商品"));
+
+    [Theory]
+    [InlineData("100",true,0,false,"100 寶石")]
+    [InlineData("100",false,0,false,null)]
+    [InlineData("50",false,50,false,"50 水晶")]
+    [InlineData("NT$ 125",false,0,false,"NT$ 125")]
+    [InlineData("100",true,0,true,"售罄")]
+    public void NativePriceUsesOnlyExplicitCurrency(string price,bool gem,int crystals,bool sold,string expected)
+        => Assert.Equal(expected,ShopSearchPolicy.NativeBoundPrice(price,gem,crystals,sold,"寶石","水晶","售罄"));
+
+}
 }

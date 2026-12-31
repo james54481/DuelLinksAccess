@@ -9,7 +9,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../../src/StoreGiftPolicy.cs" Link="Source/StoreGiftPolicy.cs" />
+    <Compile Include="../../src/StoreLabelPolicy.cs" Link="Source/StoreLabelPolicy.cs" />
+    <Compile Include="../../src/DuelistPointLinkPolicy.cs" Link="Source/DuelistPointLinkPolicy.cs" />
     <Compile Include="../../src/DominationResultPolicy.cs" Link="Source/DominationResultPolicy.cs" />
+    <Compile Include="../../src/DuelQuestPolicy.cs" Link="Source/DuelQuestPolicy.cs" />
     <Compile Include="../../src/PickGiftPolicy.cs" Link="Source/PickGiftPolicy.cs" />
     <Compile Include="../../src/DominationDetailPolicy.cs" Link="Source/DominationDetailPolicy.cs" />
     <Compile Include="../../src/DominationMapPolicy.cs" Link="Source/DominationMapPolicy.cs" />
@@ -19,6 +23,7 @@
     <Compile Include="../../src/TutorialCharacterBindingPolicy.cs" Link="Source/TutorialCharacterBindingPolicy.cs" />
     <Compile Include="../../src/ShopLineupPolicy.cs" Link="Source/ShopLineupPolicy.cs" />
     <Compile Include="../../src/ShopSearchPolicy.cs" Link="Source/ShopSearchPolicy.cs" />
+    <Compile Include="../../src/PackListPolicy.cs" Link="Source/PackListPolicy.cs" />
     <Compile Include="../../src/ListBoundaryPolicy.cs" Link="Source/ListBoundaryPolicy.cs" />
     <Compile Include="../../src/EventCharacterChoicePolicy.cs" Link="Source/EventCharacterChoicePolicy.cs" />
     <Compile Include="../../src/DuelLifecycleTracker.cs" Link="Source/DuelLifecycleTracker.cs" />

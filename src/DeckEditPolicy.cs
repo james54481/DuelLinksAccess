@@ -1,4 +1,4 @@
-﻿namespace DuelLinksAccess
+namespace DuelLinksAccess
 {
     public readonly record struct DeckCountResult(
         bool IsExtraDeck, int Count);
@@ -14,6 +14,18 @@
             for (int i = 0; i < cards.Count; i++)
                 if (mrk > 0 && cards[i] == mrk) return i;
             return System.Math.Max(0, System.Math.Min(previousIndex, cards.Count - 1));
+        }
+
+        public static int CountCardCopies(System.Collections.Generic.IReadOnlyList<int> main,
+            System.Collections.Generic.IReadOnlyList<int> extra, int mrk)
+        {
+            if (mrk <= 0) return 0;
+            int count = 0;
+            for (int i = 0; i < main.Count; i++)
+                if (main[i] == mrk) count++;
+            for (int i = 0; i < extra.Count; i++)
+                if (extra[i] == mrk) count++;
+            return count;
         }
 
         public static bool UseFilteredCollection(bool filterExists)

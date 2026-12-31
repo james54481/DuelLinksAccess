@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Globalization;
 using System.Collections.Generic;
@@ -79,6 +80,30 @@ namespace DuelLinksAccess
             if (price.StartsWith(quantity + " ", StringComparison.Ordinal)
                 || string.Equals(price, quantity, StringComparison.Ordinal)) return price;
             return quantity + "。"+ price;
+        }
+
+        internal static string NativeProductTitle(string text, string loading, string unknown)
+        {
+            string title = text?.Trim();
+            if (string.IsNullOrWhiteSpace(title) || title.Length > 160
+                || string.Equals(title, loading, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(title, unknown, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(title, "Loading", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(title, "Loading...", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(title, "Button", StringComparison.OrdinalIgnoreCase)
+                || !title.Any(char.IsLetter) || title.Contains("://")) return null;
+            return title;
+        }
+
+        internal static string NativeBoundPrice(string price, bool isGem, int crystal,
+            bool soldOut, string gems, string crystals, string soldOutLabel)
+        {
+            if (soldOut) return soldOutLabel;
+            price = price?.Trim();
+            if (isGem) return IsBareAmount(price) ? price + " " + gems : null;
+            if (crystal > 0) return crystal.ToString(CultureInfo.InvariantCulture) + " " + crystals;
+            // A bare number without the native currency flags is ambiguous.
+            return !string.IsNullOrWhiteSpace(price) && !IsBareAmount(price) ? price : null;
         }
 
         internal static bool IsBareAmount(string value)

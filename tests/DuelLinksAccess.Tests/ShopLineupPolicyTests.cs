@@ -168,6 +168,33 @@ namespace DuelLinksAccess.Tests
             Assert.Equal("LAW OF JUSTICE，迷你卡盒", ShopLineupPolicy.AddBoxName("LAW OF JUSTICE，迷你卡盒", "Law of Justice"));
         }
 
+        [Theory]
+        [InlineData("Shop.Lineup.data.group.item.category.etc.data.now.list.6001","item","etc")]
+        [InlineData("Shop.Lineup.data.group.item.category.accessory.data.now.list.4044","item","accessory")]
+        [InlineData("Shop.Lineup.data.group.item.category.homeitem.data.now.list.21009","item","homeitem")]
+        [InlineData("Shop.Lineup.data.group.sp.category.deckbuild.data.now.list.810101","sp","deckbuild")]
+        [InlineData("Shop.Lineup.data.group.sp.category.bundle.data.now.list.1000021230120147016","sp","bundle")]
+        [InlineData("Shop.Lineup.data.group.sp.category.dpass.data.now.list.1000080740100200016","sp","dpass")]
+        [InlineData("Shop.Lineup.data.group.sp.category.deckbuild.data.now.list.810101.footer","sp",null)]
+        [InlineData("Shop.Lineup.data.group.item.category.etc.data.now.list.6001","sp",null)]
+        [InlineData("Shop.Lineup.data.group.item.category.etc.data.now.list.abc","item",null)]
+        public void SupplementRequiresExactNativeRows(string path,string group,string expected)
+            => Assert.Equal(expected,ShopLineupPolicy.SupplementCategory(path,group));
+
+        [Theory]
+        [InlineData("etc","menu://push.content/Prefabs/Menu/Shop2?item_type=3&route=1",true)]
+        [InlineData("accessory","menu://push.content/Prefabs/Menu/Shop2?item_type=3",true)]
+        [InlineData("homeitem","menu://push.content/Prefabs/Menu/Shop2?item_type=3",true)]
+        [InlineData("dpass","menu://push.content/Prefabs/Menu/Shop2?item_type=7",true)]
+        [InlineData("deckbuild","menu://push.content/Prefabs/Menu/Shop2?PackID=1000081010100000001&item_type=2",true)]
+        [InlineData("deckbuild","menu://push.content/Prefabs/Menu/Shop2?item_type=2",false)]
+        [InlineData("bundle","webapi://Shop.buy",false)]
+        [InlineData("etc","menu://push.content/Prefabs/Menu/Shop2?item_type=3&item_type=7",false)]
+        [InlineData("etc","https://example.com/Shop2?item_type=3",false)]
+        [InlineData("dpass","menu://push.content/Prefabs/Menu/Shop2?item_type=3",false)]
+        public void SupplementOnlyOpensMatchingNativeProductViews(string category,string link,bool expected)
+            => Assert.Equal(expected,ShopLineupPolicy.SupplementProductRoute(category,link));
+
         [Fact]
         public void TranslatesOnlyWholeStatusTokens()
             => Assert.Equal("New World, 特價, 新品, Sale Dragon", ShopLineupPolicy.Status("New World, Sale, New, Sale Dragon", "特價", "新品"));

@@ -17,7 +17,7 @@ using System.Collections;
 //   See docs/technical-reference.md section "CRITICAL: Accessing Game Code"
 // ============================================================================
 
-[assembly: MelonInfo(typeof(DuelLinksAccess.Main), "DuelLinksAccess", "1.4.2.12", "DuelLinksAccess Team")]
+[assembly: MelonInfo(typeof(DuelLinksAccess.Main), "DuelLinksAccess", "1.4.2.13", "DuelLinksAccess Team")]
 [assembly: MelonGame("Konami Digital Entertainment Co., Ltd.", "Yu-Gi-Oh! DUEL LINKS")]
 
 namespace DuelLinksAccess
@@ -326,6 +326,7 @@ namespace DuelLinksAccess
             ScenarioManualPlayback.Update();
 
             // Dialog handler — also handles duel dialogs (Yes/No, effect selection)
+            if (DuelQuestOverlay.Update()) return;
             _dialogHandler?.Update();
             if (_dialogHandler?.IsActive == true) return;
 
@@ -341,6 +342,7 @@ namespace DuelLinksAccess
             if (_deckEditHandler?.IsActive == true) return;
 
             // Shop handler — intercepts Shop screen when ShopViewController2 is active
+            if (PackListOverlay.Update()) return;
             _shopHandler?.Update();
             if (_shopHandler?.IsActive == true) return;
 

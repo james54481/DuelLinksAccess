@@ -14,7 +14,7 @@ namespace DuelLinksAccess
     /// Provides category navigation, item browsing with names and prices,
     /// currency balance reading, and purchase/detail activation.
     /// </summary>
-    public class ShopHandler
+    public partial class ShopHandler
     {
         #region Types
 
@@ -103,6 +103,7 @@ namespace DuelLinksAccess
                 Activate(vc, goName);
             }
 
+            if (UpdateCosmeticShop()) return;
             // Wait for delayed initial scan
             if (!_initialScanDone)
             {
@@ -121,6 +122,7 @@ namespace DuelLinksAccess
 
         private void Activate(ShopViewController2 vc, string goName)
         {
+            ResetCosmeticShop();
             _vc = vc;
             _lastVcGoName = goName;
             _wasActive = true;
@@ -185,6 +187,7 @@ namespace DuelLinksAccess
             _vc = null;
             _currentItems.Clear();
             _availableCategories.Clear();
+            ResetCosmeticShop();
 
             DebugLogger.Log(LogCategory.Handler, "Shop", "Deactivated");
         }
@@ -627,6 +630,8 @@ namespace DuelLinksAccess
                 if (item == null) return null;
                 string eventName = GetEventPotion(item, out _);
                 if (eventName != null) return eventName;
+                string nativeName = ReadDisplayedItemName(item, out _, out _);
+                if (nativeName != null) return nativeName;
                 if (!item.isReady) return null;
                 var pack = item.TryCast<ArtItem>();
                 if (pack != null) return GetArtItemName(pack);
@@ -1022,12 +1027,124 @@ namespace DuelLinksAccess
             return string.Join(". ", parts);
         }
 
+        private readonly HashSet<string> _displayedItemTrace = new();
+        private bool IsGeneralItemCategory => _currentCategory == Category.Etc
+            || _currentCategory == Category.Accessories || _currentCategory == Category.HomeBg;
+
+        private string ActiveRowText(Text text, GameObject scope)
+        {
+            if (text == null || scope == null || !scope.activeInHierarchy || !text.gameObject.activeInHierarchy
+                || !(text.gameObject == scope || text.transform.IsChildOf(scope.transform))) return null;
+            return SafeReadText(text);
+        }
+
+        private string ReadDisplayedItemName(MerchViewContentItem item, out GeneralItem2 general, out StandardItem standard)
+        {
+            general = null; standard = null;
+            if (!IsGeneralItemCategory || item == null || item.gameObject == null
+                || !item.gameObject.activeInHierarchy) return null;
+            try
+            {
+                var scope = item.gameObject;
+                general = item.TryCast<GeneralItem2>();
+                if (general == null)
+                {
+                    var rows = scope.GetComponentsInChildren<GeneralItem2>(false)
+                        .Where(r=>r != null && r.gameObject.activeInHierarchy).ToArray();
+                    if (rows.Length == 1) general = rows[0];
+                }
+                standard = item.TryCast<StandardItem>();
+                string raw = general != null ? ActiveRowText(general.titleLabel,general.gameObject)
+                    : standard != null ? ActiveRowText(standard.titleLabel,standard.gameObject)
+                    : item.TryCast<Trainer2Item>() is Trainer2Item trainer ? ActiveRowText(trainer.titleLabel,scope)
+                    : item.TryCast<CCardExtItem>() is CCardExtItem cardExt ? ActiveRowText(cardExt.titleLabel,scope)
+                    : item.TryCast<DeckExt2Item>() is DeckExt2Item deckExt ? ActiveRowText(deckExt.titleLabel,scope)
+                    : null;
+                string name = ShopSearchPolicy.NativeProductTitle(raw,Loc.Get("shop_item_loading"),Loc.Get("shop_unknown_item"));
+                string desc = $"{_currentCategory} index={_focusIndex} type={item.GetIl2CppType()?.Name} ready={item.isReady} general={general!=null} standard={standard!=null} nativeTitle={name ?? "(none)"}";
+                if (_displayedItemTrace.Add(desc)) MelonLogger.Msg("[ShopItemDisplay] "+desc);
+                return name;
+            }
+            catch (Exception ex)
+            {
+                DebugLogger.Log(LogCategory.Handler,"ShopItemDisplay",ex.Message);
+                return null;
+            }
+        }
+
+        private string FormatDisplayedItem(MerchViewContentItem item,bool verbose)
+        {
+            string name = ReadDisplayedItemName(item,out var general,out var standard);
+            if (name == null) return null;
+            var parts = new List<string>{name};
+            if (general != null)
+            {
+                string price = EventShopPriceBindings.ReadGeneral(general) ?? GetAllPricesFromGameObject(general.gameObject);
+                if (!string.IsNullOrWhiteSpace(price)) parts.Add(price);
+                if (verbose)
+                {
+                    foreach (var field in new[]{general.itemNum,general.caption,general.possText,general.stockText,
+                        general.limitNum,general.limitDate,general.salesPeriod})
+                    {
+                        string value = ActiveRowText(field,general.gameObject);
+                        if (!string.IsNullOrWhiteSpace(value) && !parts.Contains(value)) parts.Add(value);
+                    }
+                }
+            }
+            else if (standard != null)
+            {
+                // Retain existing formatting only for the exact row with a visible native name.
+                var price=GetItemPrice(standard);
+                if (!string.IsNullOrWhiteSpace(price)) parts.Add(price);
+                if (verbose)
+                {
+                    foreach (var field in new[]{standard.caption,standard.limit,standard.saleDate})
+                    {
+                        string value=ActiveRowText(field,standard.gameObject);
+                        if (!string.IsNullOrWhiteSpace(value) && !parts.Contains(value)) parts.Add(value);
+                    }
+                }
+            }
+            else if (item.TryCast<Trainer2Item>() is Trainer2Item trainer)
+            {
+                AddExtraNativeField(parts,ActiveRowText(trainer.priceTag,item.gameObject));
+                if (verbose)
+                    foreach (var field in new[]{trainer.caption,trainer.limit,trainer.limitNum,trainer.saleDate})
+                        AddExtraNativeField(parts,ActiveRowText(field,item.gameObject));
+            }
+            else if (item.TryCast<CCardExtItem>() is CCardExtItem cardExt)
+            {
+                // Selector and stock refer to the currently displayed extension option.
+                AddExtraNativeField(parts,ActiveRowText(cardExt.selectorLabel,item.gameObject));
+                AddExtraNativeField(parts,ActiveRowText(cardExt.priceTag,item.gameObject));
+                if (verbose)
+                    foreach (var field in new[]{cardExt.caption,cardExt.stockNum,cardExt.limit,cardExt.saleDate})
+                        AddExtraNativeField(parts,ActiveRowText(field,item.gameObject));
+            }
+            else if (item.TryCast<DeckExt2Item>() is DeckExt2Item deckExt)
+            {
+                AddExtraNativeField(parts,ActiveRowText(deckExt.charaName,item.gameObject));
+                AddExtraNativeField(parts,ActiveRowText(deckExt.priceTag,item.gameObject));
+                if (verbose)
+                    foreach (var field in new[]{deckExt.caption,deckExt.stockNum,deckExt.limit,deckExt.saleDate})
+                        AddExtraNativeField(parts,ActiveRowText(field,item.gameObject));
+            }
+            return string.Join(verbose ? "。 " : "，",parts);
+        }
+
+        private static void AddExtraNativeField(List<string> fields,string value)
+        {
+            if (!string.IsNullOrWhiteSpace(value) && !fields.Contains(value)) fields.Add(value);
+        }
+
         private string FormatItemCompact(MerchViewContentItem item)
         {
             try
             {
                 string eventProduct = FormatEventPotion(item, verbose: false);
                 if (eventProduct != null) return eventProduct;
+                string displayed = FormatDisplayedItem(item, false);
+                if (displayed != null) return displayed;
                 if (!item.isReady)
                     return Loc.Get("shop_item_loading");
 
@@ -1076,6 +1193,8 @@ namespace DuelLinksAccess
             {
                 string eventProduct = FormatEventPotion(item, verbose: true);
                 if (eventProduct != null) return eventProduct;
+                string displayed = FormatDisplayedItem(item, true);
+                if (displayed != null) return displayed;
                 if (!item.isReady)
                     return Loc.Get("shop_item_loading");
 

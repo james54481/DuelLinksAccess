@@ -51,6 +51,9 @@ namespace DuelLinksAccess
         // at runtime; boxes outside this verified set stay unnamed.
         internal static string ConfirmedBoxName(string packId) => packId switch
         {
+            "1000081010100000001" => "Resonating Omega Effect",
+            "1000080880100000001" => "Gladimagia of Unity",
+            "1000080810100000001" => "Crimson Volcalize",
             "1000021230100000016" => "Law of Justice",
             "1000021200100000016" => "Shooting Majesty",
             "1000021130100000016" => "Destruction Geas",
@@ -198,6 +201,32 @@ namespace DuelLinksAccess
             "1000010010100000016" => "The Ultimate Rising",
             _ => null
         };
+
+        // Special/item entries use native lineup row bindings, not their image art.
+        internal static string SupplementCategory(string row, string group)
+        {
+            if (group != "item" && group != "sp") return null;
+            var m = Regex.Match(row ?? "", @"^Shop\.Lineup\.data\.group\." + group
+                + @"\.category\.([a-z]+)\.data\.now\.list\.[0-9]+$");
+            if (!m.Success) return null;
+            string category = m.Groups[1].Value;
+            return (group == "item" && (category == "etc" || category == "accessory" || category == "homeitem"))
+                || (group == "sp" && (category == "deckbuild" || category == "bundle" || category == "dpass"))
+                ? category : null;
+        }
+
+        internal static bool SupplementProductRoute(string category, string link)
+        {
+            if (!IsProductView(link)) return false;
+            string expected = category switch {
+                "deckbuild" => "2", "etc" or "accessory" or "homeitem" => "3", "dpass" => "7", _ => null
+            };
+            if (expected == null) return false;
+            var types = link.Substring(link.IndexOf('?')+1).Split('&')
+                .Where(field => field.StartsWith("item_type=", StringComparison.Ordinal)).ToArray();
+            return types.Length == 1 && types[0] == "item_type=" + expected
+                && (category != "deckbuild" || BoxPackId(link) != null);
+        }
 
         internal static string AddBoxName(string label, string name)
         {

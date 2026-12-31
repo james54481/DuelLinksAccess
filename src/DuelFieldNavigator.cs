@@ -478,9 +478,10 @@ namespace DuelLinksAccess
                 int myGr = DuelState.GetCardCount(PlayerMe, LocateGrave);
                 DuelState.CountFieldCards(PlayerOpp, out int oppMon, out int oppSp);
                 int oppGr = DuelState.GetCardCount(PlayerOpp, LocateGrave);
+                int oppHand = DuelState.GetCardCount(PlayerOpp, LocateHand);
 
-                return Loc.Get("duel_field_summary",
-                    hand, myMon, mySp, myGr, oppMon, oppSp, oppGr);
+                return Loc.Get("duel_field_summary_with_opponent_hand",
+                    hand, myMon, mySp, myGr, oppHand, oppMon, oppSp, oppGr);
             }
             catch (Exception ex)
             {

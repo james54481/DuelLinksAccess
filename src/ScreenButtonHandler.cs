@@ -633,6 +633,7 @@ namespace DuelLinksAccess
                 string pickGiftHelp = ApplyPickGift(_screenRoot);
                 ApplySkillExchangeFilters(_screenRoot);
                 ApplyShopLineup(_screenRoot);
+                ApplyCrystalStoreWebLink(_screenRoot);
 
                 // Always-on shop-lineup instrumentation: dump the label list
                 // so the next tester log shows exactly what the pack scan

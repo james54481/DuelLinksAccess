@@ -206,6 +206,7 @@ namespace DuelLinksAccess
                         item.ShopFocusKey = infoPath == null ? null : "info:" + infoPath;
                     }
                 }
+                AddShopSupplementRows(root, group, boxNames, boxCatalogs);
                 var entries = new List<ScreenItem>();
                 foreach (var tab in tabs)
                 {

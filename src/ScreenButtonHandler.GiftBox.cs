@@ -112,12 +112,7 @@ namespace DuelLinksAccess
             }
             foreach (var item in _items) {
                 if (item.Go?.name == "BackButton") item.Label = Loc.Get("screen_back");
-                if (item.Label == "交換票券") {
-                    var scope = item.Go.transform.parent;
-                    var numbers = scope == null ? new string[0] : AccessibleUiText.ReadParts(scope.gameObject).Distinct().Where(t => System.Text.RegularExpressions.Regex.IsMatch(t, @"^\d+$")).ToArray();
-                    var text = Loc.Get("gift_ticket_count", numbers.Length == 1 ? numbers[0] : "UNKNOWN");
-                    item.Label = string.IsNullOrWhiteSpace(text) ? item.Label : text;
-                }
+                // Keep the native ticket entrance title; do not infer a balance from a notification.
             }
             // Native footer controls are omitted by the generic raycast scanner.
             // Identify the four pagination buttons only when the visible footer
